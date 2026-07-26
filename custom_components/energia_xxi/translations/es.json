@@ -1,0 +1,52 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Conectar con Energía XXI",
+        "description": "Introduce las credenciales del área de cliente de Energía XXI.",
+        "data": {
+          "username": "Usuario",
+          "password": "Contraseña"
+        }
+      },
+      "contract": {
+        "title": "Seleccionar contrato",
+        "data": {
+          "contract": "Contrato"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Reconectar con Energía XXI",
+        "description": "Actualiza las credenciales del área de cliente.",
+        "data": {
+          "username": "Usuario",
+          "password": "Contraseña"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "No se ha podido conectar u obtener los contratos",
+      "invalid_auth": "Autenticación incorrecta",
+      "unknown": "Error inesperado"
+    },
+    "abort": {
+      "already_configured": "Este contrato ya está configurado",
+      "reauth_successful": "Autenticación actualizada"
+    }
+  },
+  "entity": {
+    "button": {
+      "refresh_data": {
+        "name": "Actualizar datos"
+      }
+    },
+    "sensor": {
+      "latest_daily_energy": {
+        "name": "Última energía diaria"
+      },
+      "latest_bill": {
+        "name": "Última factura"
+      }
+    }
+  }
+}

@@ -1,0 +1,357 @@
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from datetime import date
+from html.parser import HTMLParser
+from typing import Any
+
+from aiohttp import ClientError, ClientSession
+
+BASE_URL = "https://www.energiaxxi.com"
+LOGIN_PATH = "/login.html"
+LOGIN_ACTION = "/sso/login"
+CONSUMPTION_PATH = "/oficina/Mi-consumo.html"
+BILLS_PATH = "/oficina/mis-facturas.html"
+COMBO_PATH = "/sites/Satellite?pagename=SiteEntry_IB_ES%2FConsum%2FComsumCombo"
+CONSUMPTION_DETAIL_PATH = (
+    "/sites/Satellite?pagename=SiteEntry_IB_ES%2FConsum%2FComsumMR"
+)
+BILL_LIST_PATH = (
+    "/sites/Satellite?c=Page&pagename=SiteEntry_IB_ES%2FBill_Search%2FSearch_List"
+)
+
+
+class EnergiaXXIError(Exception):
+    pass
+
+
+class EnergiaXXIAuthError(EnergiaXXIError):
+    pass
+
+
+class EnergiaXXIParseError(EnergiaXXIError):
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class Contract:
+    number: str
+    label: str
+    attributes: dict[str, str]
+
+
+@dataclass(frozen=True, slots=True)
+class Consumption:
+    date: date
+    energy_kwh: float
+
+
+@dataclass(frozen=True, slots=True)
+class Bill:
+    date: date
+    amount_eur: float
+
+
+@dataclass(frozen=True, slots=True)
+class EnergiaXXIData:
+    consumptions: list[Consumption]
+    bills: list[Bill]
+
+
+class _ContractParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.contracts: list[Contract] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = {key.lower(): value or "" for key, value in attrs}
+        if tag != "option" or values.get("hasconsum") != "true":
+            return
+        number = values.get("value", "")
+        address = values.get("data-address", "").strip()
+        if number.isdigit():
+            self.contracts.append(
+                Contract(
+                    number=number,
+                    label=address or f"Contrato {number[-4:]}",
+                    attributes=values,
+                )
+            )
+
+
+class _PeriodParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.in_periods = False
+        self.periods: list[dict[str, str]] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = {key.lower(): value or "" for key, value in attrs}
+        if tag == "select" and values.get("id") == "periodo_consumo":
+            self.in_periods = True
+        elif tag == "option" and self.in_periods:
+            self.periods.append(values)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "select" and self.in_periods:
+            self.in_periods = False
+
+
+class _BillParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.current_date: str | None = None
+        self.in_amount = False
+        self.amount_text = ""
+        self.bills: list[Bill] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = {key.lower(): value or "" for key, value in attrs}
+        if tag == "input" and values.get("id", "").lower().startswith("emissiondate_"):
+            self.current_date = values.get("value")
+        if tag == "td" and "data-importe" in values:
+            self.in_amount = True
+            self.amount_text = ""
+
+    def handle_data(self, data: str) -> None:
+        if self.in_amount:
+            self.amount_text += data
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag != "td" or not self.in_amount:
+            return
+        self.in_amount = False
+        if not self.current_date:
+            return
+        try:
+            bill_date = date.fromisoformat(
+                "-".join(reversed(self.current_date.split("/")))
+            )
+            amount = float(self.amount_text.strip().replace(".", "").replace(",", "."))
+        except ValueError:
+            return
+        self.bills.append(Bill(date=bill_date, amount_eur=amount))
+        self.current_date = None
+
+
+class EnergiaXXIClient:
+    def __init__(self, session: ClientSession, username: str, password: str) -> None:
+        self._session = session
+        self._username = username
+        self._password = password
+        self._authenticated = False
+
+    async def _request_text(self, method: str, path: str, **kwargs: Any) -> str:
+        try:
+            async with self._session.request(
+                method, f"{BASE_URL}{path}", **kwargs
+            ) as response:
+                response.raise_for_status()
+                return await response.text()
+        except ClientError as err:
+            raise EnergiaXXIError("Unable to communicate with Energía XXI") from err
+
+    async def authenticate(self) -> None:
+        await self._request_text("GET", LOGIN_PATH)
+        html = await self._request_text(
+            "POST",
+            LOGIN_ACTION,
+            data={
+                "location": "ib-es-mr",
+                "loginurl": LOGIN_PATH,
+                "service": "/oficina/gestion-online.html",
+                "alias": self._username,
+                "password": self._password,
+                "loginButton": "Acceder",
+            },
+        )
+        if 'id="loginFormMain"' in html or 'name="loginForm"' in html:
+            raise EnergiaXXIAuthError("Invalid Energía XXI credentials")
+        self._authenticated = True
+
+    async def _get_private_page(self, path: str) -> str:
+        if not self._authenticated:
+            await self.authenticate()
+        html = await self._request_text("GET", path)
+        if 'id="loginFormMain"' in html:
+            self._authenticated = False
+            raise EnergiaXXIAuthError("Energía XXI session expired")
+        return html
+
+    async def async_get_contracts(self) -> list[Contract]:
+        html = await self._get_private_page(CONSUMPTION_PATH)
+        contracts = self._parse_contracts(html)
+        if not contracts:
+            raise EnergiaXXIParseError("No contracts with consumption data were found")
+        return contracts
+
+    async def async_get_data(self, contract_number: str) -> EnergiaXXIData:
+        consumption_html = await self._get_private_page(CONSUMPTION_PATH)
+        contract = next(
+            (
+                item
+                for item in self._parse_contracts(consumption_html)
+                if item.number == contract_number
+            ),
+            None,
+        )
+        if contract is None:
+            raise EnergiaXXIParseError("The configured contract was not found")
+        consumptions = await self._get_all_consumptions(consumption_html, contract)
+        bills = await self._get_bills(contract_number)
+        return EnergiaXXIData(consumptions=consumptions, bills=bills)
+
+    async def async_get_daily_consumption(
+        self, contract_number: str
+    ) -> list[Consumption]:
+        return (await self.async_get_data(contract_number)).consumptions
+
+    def _parse_contracts(self, html: str) -> list[Contract]:
+        parser = _ContractParser()
+        parser.feed(html)
+        return parser.contracts
+
+    async def _get_all_consumptions(
+        self, page: str, contract: Contract
+    ) -> list[Consumption]:
+        combo = await self._request_text(
+            "POST",
+            COMBO_PATH,
+            data=self._combo_payload(page, contract),
+            headers={"Referer": f"{BASE_URL}{CONSUMPTION_PATH}"},
+        )
+        consumptions = self._parse_current_consumptions(combo)
+        period_parser = _PeriodParser()
+        period_parser.feed(combo)
+        for period in period_parser.periods:
+            if period.get("isperiodactual") == "true":
+                continue
+            detail = await self._request_text(
+                "POST",
+                CONSUMPTION_DETAIL_PATH,
+                data={
+                    "fechaIni": period.get("fechaini", ""),
+                    "fechaFin": period.get("fechafin", ""),
+                    "isPeriodActual": "false",
+                    "fromDatePick": "false",
+                    "secBill": period.get("secbill", ""),
+                    "cups": contract.attributes.get("cups", ""),
+                    "contractNumber": contract.number,
+                    "fechaSelected": period.get("fechaini", ""),
+                    "numPeriods": "7",
+                    "locale": "1383142275567",
+                    "consolaAgente": "false",
+                    "billConsum": period.get("billconsum", ""),
+                    "codigoFiscalFactura": period.get("codbill", ""),
+                },
+                headers={"Referer": f"{BASE_URL}{CONSUMPTION_PATH}"},
+            )
+            consumptions.extend(self._parse_historical_consumptions(detail))
+        by_date = {item.date: item for item in consumptions}
+        if not by_date:
+            raise EnergiaXXIParseError("No complete daily consumption data was found")
+        return sorted(by_date.values(), key=lambda item: item.date)
+
+    def _combo_payload(self, page: str, contract: Contract) -> dict[str, str]:
+        attributes = contract.attributes
+        payload = {
+            "contractNumber": contract.number,
+            "compHolder": attributes.get("compholder", ""),
+            "fechaAlta": attributes.get("fechaalta", ""),
+            "cups": attributes.get("cups", ""),
+            "typeProduct": attributes.get("typeproduct", ""),
+            "addressStreet": attributes.get("addressstreet", ""),
+            "addressNumber": attributes.get("addressnumber", ""),
+            "codPostal": attributes.get("codpostal", ""),
+            "locale": "1383142275567",
+            "contractState": attributes.get("contractstate", ""),
+            "cuotaFijaFlag": attributes.get("cuotafijaflag", ""),
+            "codProduct": attributes.get("codproduct", ""),
+            "fechaAltaAutorizado": attributes.get("fechaaltaautorizado") or "vacio",
+            "fechaBajaAutorizado": attributes.get("fechabajaautorizado") or "vacio",
+        }
+        for variable in ("clientIdURL", "contactPersonIdURL"):
+            match = re.search(rf"{variable}\s*=\s*['\"]([^'\"]*)", page)
+            if match:
+                payload[variable] = match.group(1)
+        return payload
+
+    def _parse_current_consumptions(self, html: str) -> list[Consumption]:
+        match = re.search(r"arrayConsumptionByDay\s*=\s*['\"]([^'\"]*)", html)
+        if match is None:
+            return []
+        consumptions = []
+        for item in match.group(1).split(";"):
+            if "=" not in item:
+                continue
+            raw_date, raw_periods = item.split("=", 1)
+            if not raw_periods:
+                continue
+            try:
+                consumptions.append(
+                    Consumption(
+                        date=date.fromisoformat(raw_date),
+                        energy_kwh=round(
+                            sum(float(value) for value in raw_periods.split("-")), 3
+                        ),
+                    )
+                )
+            except ValueError:
+                continue
+        return consumptions
+
+    def _parse_historical_consumptions(self, html: str) -> list[Consumption]:
+        patterns = {
+            name: re.search(rf"{name}\s*=\s*['\"]([^'\"]*)", html)
+            for name in ("arryHighArea", "arryRestArea", "arryLowArea", "arrayDates")
+        }
+        if any(match is None for match in patterns.values()):
+            return []
+        dates = patterns["arrayDates"].group(1).split("=")
+        period_values = [
+            patterns[name].group(1).split("=")
+            for name in ("arryHighArea", "arryRestArea", "arryLowArea")
+        ]
+        consumptions = []
+        for index, raw_date in enumerate(dates):
+            try:
+                energy = sum(float(values[index]) for values in period_values)
+                consumptions.append(
+                    Consumption(
+                        date=date.fromisoformat(raw_date), energy_kwh=round(energy, 3)
+                    )
+                )
+            except (IndexError, ValueError):
+                continue
+        return consumptions
+
+    async def _get_bills(self, contract_number: str) -> list[Bill]:
+        await self._get_private_page(BILLS_PATH)
+        html = await self._request_text(
+            "POST",
+            BILL_LIST_PATH,
+            data={
+                "billNumberPdf": "",
+                "viewPdf": "false",
+                "address": contract_number,
+                "billNumber": "",
+                "emissionDateFrom": "",
+                "emissionDateTo": "",
+                "payDateFrom": "",
+                "payDateTo": "",
+                "importe1": "",
+                "importe2": "",
+                "state": "Todos",
+                "inicio": "null",
+                "cid": "1383142275567",
+                "locale": "1383142275567",
+            },
+            headers={"Referer": f"{BASE_URL}{BILLS_PATH}"},
+        )
+        parser = _BillParser()
+        parser.feed(html)
+        if not parser.bills:
+            raise EnergiaXXIParseError("No billing history was found")
+        by_date = {item.date: item for item in parser.bills}
+        return sorted(by_date.values(), key=lambda item: item.date)

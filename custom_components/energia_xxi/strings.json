@@ -1,0 +1,52 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to Energía XXI",
+        "description": "Enter your Energía XXI customer area credentials.",
+        "data": {
+          "username": "Username",
+          "password": "Password"
+        }
+      },
+      "contract": {
+        "title": "Select contract",
+        "data": {
+          "contract": "Contract"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Reconnect to Energía XXI",
+        "description": "Update your customer area credentials.",
+        "data": {
+          "username": "Username",
+          "password": "Password"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Unable to connect or retrieve contracts",
+      "invalid_auth": "Invalid authentication",
+      "unknown": "Unexpected error"
+    },
+    "abort": {
+      "already_configured": "This contract is already configured",
+      "reauth_successful": "Authentication updated"
+    }
+  },
+  "entity": {
+    "button": {
+      "refresh_data": {
+        "name": "Refresh data"
+      }
+    },
+    "sensor": {
+      "latest_daily_energy": {
+        "name": "Latest daily energy"
+      },
+      "latest_bill": {
+        "name": "Latest bill"
+      }
+    }
+  }
+}
