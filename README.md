@@ -105,12 +105,90 @@ Los identificadores exactos de las entidades dependen del nombre y dirección as
 
 ## Estadísticas históricas
 
-Además de las entidades visibles, la integración registra estadísticas externas:
+Los sensores visibles muestran únicamente el último valor descargado. El histórico completo no aparece en el historial normal de esas entidades: se guarda como **estadísticas externas de larga duración** para conservar la fecha original de cada consumo y factura.
 
-- Consumo diario de Energía XXI en kWh.
-- Importe individual de las facturas recientes en EUR.
+La integración crea dos identificadores estadísticos por contrato:
 
-Estas estadísticas pueden utilizarse en tarjetas como **Gráfico de estadísticas** y compararse con sensores locales de energía. Los datos de Energía XXI conservan la fecha original del consumo o de emisión de la factura, no la fecha en la que Home Assistant los descargó.
+| Estadística | Contenido | Unidad |
+| --- | --- | --- |
+| `energia_xxi:<contrato>_daily_energy` | Consumo de cada día publicado por Energía XXI | kWh |
+| `energia_xxi:<contrato>_bill_amount` | Importe de cada factura reciente | EUR |
+
+`<contrato>` se sustituye automáticamente por el número interno del contrato. No necesitas conocerlo de antemano.
+
+### Cómo encontrar el identificador
+
+1. Abre **Ajustes → Dispositivos y servicios → Entidades**.
+2. Busca **Última energía diaria** o **Última factura**.
+3. Abre la entidad y despliega sus atributos.
+4. Copia el valor del atributo `statistics_id`.
+
+También puedes encontrar las estadísticas desde **Herramientas para desarrolladores → Estadísticas** buscando `energia_xxi`.
+
+### Crear un gráfico desde la interfaz
+
+1. Edita un panel de Home Assistant.
+2. Pulsa **Añadir tarjeta**.
+3. Selecciona **Gráfico de estadísticas**.
+4. En **Entidades**, busca `energia_xxi` y selecciona la estadística deseada.
+5. Para consumo elige periodo **Día** y tipo estadístico **Cambio**.
+6. Para facturas elige periodo **Mes** y tipo estadístico **Media**.
+
+Si el selector visual no muestra estadísticas externas, abre el editor YAML de la tarjeta y utiliza uno de los ejemplos siguientes.
+
+### Consumo diario de Energía XXI
+
+Sustituye `<contrato>` por el valor mostrado en el atributo `statistics_id`:
+
+```yaml
+type: statistics-graph
+title: Consumo diario de Energía XXI
+chart_type: bar
+period: day
+days_to_show: 30
+stat_types:
+  - change
+entities:
+  - entity: energia_xxi:<contrato>_daily_energy
+    name: Energía XXI
+hide_legend: false
+```
+
+### Consumo mensual de Energía XXI
+
+La misma estadística diaria puede agruparse por meses:
+
+```yaml
+type: statistics-graph
+title: Consumo mensual de Energía XXI
+chart_type: bar
+period: month
+days_to_show: 365
+stat_types:
+  - change
+entities:
+  - entity: energia_xxi:<contrato>_daily_energy
+    name: Energía XXI
+hide_legend: false
+```
+
+### Importe de facturas
+
+```yaml
+type: statistics-graph
+title: Facturas de Energía XXI
+chart_type: bar
+period: month
+days_to_show: 365
+stat_types:
+  - mean
+entities:
+  - entity: energia_xxi:<contrato>_bill_amount
+    name: Factura Energía XXI
+hide_legend: false
+```
+
+Los datos conservan la fecha original del consumo o de emisión de la factura, no la fecha en la que Home Assistant los descargó.
 
 ## Actualización de datos
 
@@ -141,7 +219,29 @@ La integración proporciona los datos, pero no instala un panel porque cada usua
 - Retraso entre la fecha del último consumo publicado y la fecha actual.
 - Diferencia porcentual entre el contador local y el dato oficial.
 
-Para representar el histórico de Energía XXI puede utilizarse una tarjeta nativa **Gráfico de estadísticas**.
+Para representar el histórico utiliza las estadísticas externas explicadas en la sección anterior. Los sensores visibles no contienen esa serie histórica.
+
+### Comparación con un contador local
+
+Para comparar ambas fuentes, añade a la misma tarjeta la estadística de Energía XXI y tu sensor local acumulativo. Ejemplo:
+
+```yaml
+type: statistics-graph
+title: Consumo diario: Home Assistant vs Energía XXI
+chart_type: bar
+period: day
+days_to_show: 30
+stat_types:
+  - change
+entities:
+  - entity: sensor.mi_contador_local_total
+    name: Home Assistant
+  - entity: energia_xxi:<contrato>_daily_energy
+    name: Energía XXI
+hide_legend: false
+```
+
+El sensor local debe tener estadísticas de larga duración y comportarse como un contador acumulativo (`total` o `total_increasing`). Sustituye los identificadores de ejemplo por los de tu instalación.
 
 ## Limitaciones conocidas
 

@@ -93,5 +93,5 @@ class EnergiaXXILatestBillSensor(EnergiaXXIEntity):
         return {
             "bill_date": bill.date.isoformat(),
             "historical_bills": len(data.bills),
-            "statistics_id": f"{DOMAIN}:{self.coordinator.entry.unique_id}_bill_cost",
+            "statistics_id": f"{DOMAIN}:{self.coordinator.entry.unique_id}_bill_amount",
         }
