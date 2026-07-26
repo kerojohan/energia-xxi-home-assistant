@@ -5,9 +5,9 @@
   "config_flow": true,
   "dependencies": ["recorder"],
   "documentation": "https://github.com/kerojohan/energia-xxi-home-assistant",
-  "issue_tracker": "https://github.com/kerojohan/energia-xxi-home-assistant/issues",
   "integration_type": "hub",
   "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/kerojohan/energia-xxi-home-assistant/issues",
   "requirements": [],
   "version": "0.1.0"
 }
