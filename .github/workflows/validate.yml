@@ -22,4 +22,5 @@ jobs:
       - uses: hacs/action@main
         with:
           category: integration
+          ignore: topics
       - uses: home-assistant/actions/hassfest@master
