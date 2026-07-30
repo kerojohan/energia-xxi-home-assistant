@@ -142,42 +142,55 @@ class EnergiaXXIClient:
         self._password = password
         self._authenticated = False
 
-    async def _request_text(self, method: str, path: str, **kwargs: Any) -> str:
+    async def _request_text(
+        self, method: str, path: str, *, retry_auth: bool = True, **kwargs: Any
+    ) -> str:
         try:
             async with self._session.request(
                 method, f"{BASE_URL}{path}", **kwargs
             ) as response:
+                if response.status in (401, 403):
+                    raise EnergiaXXIAuthError("Energía XXI session expired")
                 response.raise_for_status()
-                return await response.text()
+                html = await response.text()
         except ClientError as err:
             raise EnergiaXXIError("Unable to communicate with Energía XXI") from err
 
+        is_login_request = path in (LOGIN_PATH, LOGIN_ACTION)
+        session_expired = "loginFormMain" in html or "IDToken1" in html
+        if not is_login_request and session_expired:
+            if retry_auth:
+                self._authenticated = False
+                await self.authenticate()
+                return await self._request_text(
+                    method, path, retry_auth=False, **kwargs
+                )
+            raise EnergiaXXIAuthError("Unable to restore Energía XXI session")
+        return html
+
     async def authenticate(self) -> None:
-        await self._request_text("GET", LOGIN_PATH)
+        self._authenticated = False
+        await self._request_text("GET", LOGIN_PATH, retry_auth=False)
         html = await self._request_text(
             "POST",
             LOGIN_ACTION,
+            retry_auth=False,
             data={
-                "location": "ib-es-mr",
-                "loginurl": LOGIN_PATH,
-                "service": "/oficina/gestion-online.html",
-                "alias": self._username,
-                "password": self._password,
-                "loginButton": "Acceder",
+                "IDToken1": self._username,
+                "IDToken2": self._password,
+                "goto": f"{BASE_URL}/oficina/",
+                "gotoOnFail": f"{BASE_URL}{LOGIN_PATH}",
             },
+            headers={"Referer": f"{BASE_URL}{LOGIN_PATH}"},
         )
-        if 'id="loginFormMain"' in html or 'name="loginForm"' in html:
+        if "loginFormMain" in html or "IDToken1" in html:
             raise EnergiaXXIAuthError("Invalid Energía XXI credentials")
         self._authenticated = True
 
     async def _get_private_page(self, path: str) -> str:
         if not self._authenticated:
             await self.authenticate()
-        html = await self._request_text("GET", path)
-        if 'id="loginFormMain"' in html:
-            self._authenticated = False
-            raise EnergiaXXIAuthError("Energía XXI session expired")
-        return html
+        return await self._request_text("GET", path)
 
     async def async_get_contracts(self) -> list[Contract]:
         html = await self._get_private_page(CONSUMPTION_PATH)

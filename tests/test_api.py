@@ -1,3 +1,4 @@
+import asyncio
 import importlib.util
 import sys
 from pathlib import Path
@@ -22,3 +23,68 @@ def test_consumption_data() -> None:
 
     assert consumption.date.isoformat() == "2026-07-20"
     assert consumption.energy_kwh == 7.3
+
+
+class _Response:
+    def __init__(self, text: str, status: int = 200) -> None:
+        self._text = text
+        self.status = status
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        return None
+
+    def raise_for_status(self) -> None:
+        return None
+
+    async def text(self) -> str:
+        return self._text
+
+
+class _Session:
+    def __init__(self, responses: list[_Response]) -> None:
+        self.responses = responses
+        self.requests = []
+
+    def request(self, method: str, url: str, **kwargs):
+        self.requests.append((method, url, kwargs))
+        return self.responses.pop(0)
+
+
+def test_expired_session_is_authenticated_and_retried() -> None:
+    session = _Session(
+        [
+            _Response('<form id="loginFormMain"><input name="IDToken1"></form>'),
+            _Response("login page"),
+            _Response("authenticated"),
+            _Response("private content"),
+        ]
+    )
+    client = api.EnergiaXXIClient(session, "user", "password")
+    client._authenticated = True
+
+    html = asyncio.run(client._get_private_page(api.CONSUMPTION_PATH))
+
+    assert html == "private content"
+    assert [request[0] for request in session.requests] == ["GET", "GET", "POST", "GET"]
+
+
+def test_failed_session_restore_raises_auth_error() -> None:
+    session = _Session(
+        [
+            _Response('<form id="loginFormMain"><input name="IDToken1"></form>'),
+            _Response("login page"),
+            _Response('<form id="loginFormMain"><input name="IDToken1"></form>'),
+        ]
+    )
+    client = api.EnergiaXXIClient(session, "user", "password")
+    client._authenticated = True
+
+    try:
+        asyncio.run(client._get_private_page(api.CONSUMPTION_PATH))
+    except api.EnergiaXXIAuthError:
+        pass
+    else:
+        raise AssertionError("Expected EnergiaXXIAuthError")
