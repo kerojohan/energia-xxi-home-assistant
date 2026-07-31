@@ -1,15 +1,18 @@
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from html.parser import HTMLParser
 from typing import Any
 
 from aiohttp import ClientError, ClientSession
 
+_LOGGER = logging.getLogger(__name__)
+
 BASE_URL = "https://www.energiaxxi.com"
-LOGIN_PATH = "/login.html"
+LOGIN_PATH = "/login.html?service=%2Foficina%2Fgestion-online.html"
 LOGIN_ACTION = "/sso/login"
 CONSUMPTION_PATH = "/oficina/Mi-consumo.html"
 BILLS_PATH = "/oficina/mis-facturas.html"
@@ -149,38 +152,76 @@ class EnergiaXXIClient:
             async with self._session.request(
                 method, f"{BASE_URL}{path}", **kwargs
             ) as response:
-                if response.status in (401, 403):
-                    raise EnergiaXXIAuthError("Energía XXI session expired")
-                response.raise_for_status()
-                html = await response.text()
-        except ClientError as err:
+                status = response.status
+                if status not in (401, 403):
+                    response.raise_for_status()
+                    html = await response.text()
+                else:
+                    html = ""
+        except (TimeoutError, ClientError) as err:
+            _LOGGER.debug(
+                "Request to Energía XXI failed: method=%s path=%s error=%s",
+                method,
+                path.split("?", 1)[0],
+                type(err).__name__,
+            )
+            if method == "POST" and path == LOGIN_ACTION:
+                raise EnergiaXXIAuthError("Energía XXI rejected the login") from err
             raise EnergiaXXIError("Unable to communicate with Energía XXI") from err
-
         is_login_request = path in (LOGIN_PATH, LOGIN_ACTION)
-        session_expired = "loginFormMain" in html or "IDToken1" in html
+
+        session_expired = (
+            status in (401, 403) or "loginFormMain" in html or "IDToken1" in html
+        )
         if not is_login_request and session_expired:
             if retry_auth:
-                self._authenticated = False
+                self.reset_authentication()
                 await self.authenticate()
                 return await self._request_text(
                     method, path, retry_auth=False, **kwargs
                 )
             raise EnergiaXXIAuthError("Unable to restore Energía XXI session")
+        if status in (401, 403):
+            raise EnergiaXXIAuthError("Invalid Energía XXI credentials")
         return html
+
+    def reset_authentication(self) -> None:
+        self._authenticated = False
 
     async def authenticate(self) -> None:
         self._authenticated = False
-        await self._request_text("GET", LOGIN_PATH, retry_auth=False)
+        login_page = await self._request_text("GET", LOGIN_PATH, retry_auth=False)
+        fields = {
+            name: value
+            for name, value in re.findall(
+                r'<input[^>]+name=["\']([^"\']+)["\'][^>]+value=["\']([^"\']*)',
+                login_page,
+                re.IGNORECASE,
+            )
+            if name in {"location", "loginurl", "service"}
+        }
+        if "alias" in login_page and "password" in login_page:
+            fields.update(
+                {
+                    "alias": self._username,
+                    "password": self._password,
+                    "rememberMe": "si",
+                }
+            )
+        else:
+            fields.update(
+                {
+                    "IDToken1": self._username,
+                    "IDToken2": self._password,
+                    "goto": f"{BASE_URL}/oficina/",
+                    "gotoOnFail": f"{BASE_URL}{LOGIN_PATH}",
+                }
+            )
         html = await self._request_text(
             "POST",
             LOGIN_ACTION,
             retry_auth=False,
-            data={
-                "IDToken1": self._username,
-                "IDToken2": self._password,
-                "goto": f"{BASE_URL}/oficina/",
-                "gotoOnFail": f"{BASE_URL}{LOGIN_PATH}",
-            },
+            data=fields,
             headers={"Referer": f"{BASE_URL}{LOGIN_PATH}"},
         )
         if "loginFormMain" in html or "IDToken1" in html:
@@ -304,7 +345,7 @@ class EnergiaXXIClient:
             try:
                 consumptions.append(
                     Consumption(
-                        date=date.fromisoformat(raw_date),
+                        date=date.fromisoformat(raw_date) + timedelta(days=1),
                         energy_kwh=round(
                             sum(float(value) for value in raw_periods.split("-")), 3
                         ),
@@ -332,7 +373,8 @@ class EnergiaXXIClient:
                 energy = sum(float(values[index]) for values in period_values)
                 consumptions.append(
                     Consumption(
-                        date=date.fromisoformat(raw_date), energy_kwh=round(energy, 3)
+                        date=date.fromisoformat(raw_date) + timedelta(days=1),
+                        energy_kwh=round(energy, 3),
                     )
                 )
             except (IndexError, ValueError):

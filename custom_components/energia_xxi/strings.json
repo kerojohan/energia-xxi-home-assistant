@@ -37,7 +37,7 @@
   "entity": {
     "button": {
       "refresh_data": {
-        "name": "Refresh data"
+        "name": "Reconnect and refresh"
       }
     },
     "sensor": {

@@ -20,6 +20,7 @@ async def async_setup_entry(
 
 
 class EnergiaXXIRefreshButton(CoordinatorEntity[EnergiaXXICoordinator], ButtonEntity):
+    _attr_available = True
     _attr_has_entity_name = True
     _attr_icon = "mdi:cloud-sync"
     _attr_translation_key = "refresh_data"
@@ -33,5 +34,9 @@ class EnergiaXXIRefreshButton(CoordinatorEntity[EnergiaXXICoordinator], ButtonEn
             name=entry.title,
         )
 
+    @property
+    def available(self) -> bool:
+        return True
+
     async def async_press(self) -> None:
-        await self.coordinator.async_request_refresh()
+        await self.coordinator.async_force_reconnect()

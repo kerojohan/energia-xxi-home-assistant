@@ -37,7 +37,7 @@
   "entity": {
     "button": {
       "refresh_data": {
-        "name": "Actualizar datos"
+        "name": "Actualizar Energía"
       }
     },
     "sensor": {

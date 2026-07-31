@@ -99,7 +99,7 @@ La integración crea un dispositivo por contrato seleccionado con estas entidade
 | --- | --- |
 | **Última energía diaria** | Último consumo diario completo publicado por Energía XXI, en kWh. |
 | **Última factura** | Importe de la factura más reciente disponible, en EUR. |
-| **Actualizar datos** | Solicita inmediatamente una nueva consulta de consumos y facturas. |
+| **Actualizar Energía** | Reinicia la sesión y solicita inmediatamente una nueva consulta de consumos y facturas. |
 
 Los identificadores exactos de las entidades dependen del nombre y dirección asociados al contrato.
 
@@ -197,7 +197,7 @@ La integración consulta Energía XXI automáticamente cada 12 horas. No es nece
 Para actualizar manualmente:
 
 1. Abre el dispositivo de Energía XXI.
-2. Pulsa la entidad **Actualizar datos**.
+2. Pulsa la entidad **Actualizar Energía**. El botón permanece disponible si falla la conexión y fuerza una nueva sesión.
 
 También puedes usar el botón en paneles y automatizaciones mediante la acción `button.press`.
 
@@ -269,7 +269,7 @@ El sensor local debe tener estadísticas de larga duración y comportarse como u
 
 ### Los datos no están actualizados
 
-Energía XXI no publica los consumos en tiempo real. Pulsa **Actualizar datos** para comprobar si hay información nueva, pero Home Assistant no puede importar datos que todavía no estén disponibles en la web.
+Energía XXI no publica los consumos en tiempo real. Pulsa **Actualizar Energía** para reconectar y comprobar si hay información nueva, pero Home Assistant no puede importar datos que todavía no estén disponibles en la web.
 
 ## Registro de depuración
 

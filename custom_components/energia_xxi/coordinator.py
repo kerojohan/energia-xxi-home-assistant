@@ -35,12 +35,17 @@ class EnergiaXXICoordinator(DataUpdateCoordinator[EnergiaXXIData]):
         self.entry = entry
         self.client = client
 
+    async def async_force_reconnect(self) -> None:
+        self.client.reset_authentication()
+        await self.async_request_refresh()
+
     async def _async_update_data(self) -> EnergiaXXIData:
         try:
             data = await self.client.async_get_data(self.entry.data[CONF_CONTRACT])
         except EnergiaXXIAuthError as err:
             raise ConfigEntryAuthFailed from err
         except EnergiaXXIError as err:
+            _LOGGER.debug("Unable to update Energía XXI data", exc_info=err)
             raise UpdateFailed(str(err)) from err
         self._import_statistics(data)
         return data

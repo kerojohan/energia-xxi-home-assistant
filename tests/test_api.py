@@ -1,5 +1,6 @@
 import asyncio
 import importlib.util
+import logging
 import sys
 from pathlib import Path
 
@@ -23,6 +24,33 @@ def test_consumption_data() -> None:
 
     assert consumption.date.isoformat() == "2026-07-20"
     assert consumption.energy_kwh == 7.3
+
+
+def test_current_consumption_dates_are_shifted_to_the_consumption_day() -> None:
+    client = api.EnergiaXXIClient(_Session([]), "user", "password")
+
+    consumptions = client._parse_current_consumptions(
+        'arrayConsumptionByDay = "2026-07-24=10-10.49"'
+    )
+
+    assert consumptions == [
+        api.Consumption(date=api.date(2026, 7, 25), energy_kwh=20.49)
+    ]
+
+
+def test_historical_consumption_dates_are_shifted_to_the_consumption_day() -> None:
+    client = api.EnergiaXXIClient(_Session([]), "user", "password")
+
+    consumptions = client._parse_historical_consumptions(
+        'arrayDates = "2026-07-24"; '
+        'arryHighArea = "10"; '
+        'arryRestArea = "5"; '
+        'arryLowArea = "5.49";'
+    )
+
+    assert consumptions == [
+        api.Consumption(date=api.date(2026, 7, 25), energy_kwh=20.49)
+    ]
 
 
 class _Response:
@@ -88,3 +116,129 @@ def test_failed_session_restore_raises_auth_error() -> None:
         pass
     else:
         raise AssertionError("Expected EnergiaXXIAuthError")
+
+
+def test_connection_errors_log_only_safe_request_details(caplog) -> None:
+    class _FailingSession:
+        def request(self, method: str, url: str, **kwargs):
+            raise api.ClientError()
+
+    client = api.EnergiaXXIClient(_FailingSession(), "user", "password")
+
+    with caplog.at_level(logging.DEBUG):
+        try:
+            asyncio.run(client._request_text("GET", "/private?contract=secret"))
+        except api.EnergiaXXIError:
+            pass
+        else:
+            raise AssertionError("Expected EnergiaXXIError")
+
+    assert "method=GET path=/private error=ClientError" in caplog.text
+    assert "contract=secret" not in caplog.text
+
+
+def test_current_login_form_uses_alias_and_password_fields() -> None:
+    class _Session:
+        def __init__(self):
+            self.requests = []
+
+        def request(self, method: str, url: str, **kwargs):
+            self.requests.append((method, url, kwargs))
+            response = _Response(
+                '<form id="loginFormMain">'
+                '<input name="location" value="ib-es-mr">'
+                '<input name="loginurl" value="/login.html">'
+                '<input name="service" value="/oficina/gestion-online.html">'
+                '<input name="ignored" value="not-sent">'
+                '<input name="alias" value="">'
+                '<input name="password" value="">'
+                "</form>"
+                if len(self.requests) == 1
+                else "authenticated"
+            )
+            return response
+
+    session = _Session()
+    client = api.EnergiaXXIClient(session, "user", "password")
+
+    asyncio.run(client.authenticate())
+
+    assert session.requests[1][2]["data"]["alias"] == "user"
+    assert session.requests[1][2]["data"]["password"] == "password"
+    assert session.requests[1][2]["data"]["service"] == "/oficina/gestion-online.html"
+    assert session.requests[1][2]["data"]["rememberMe"] == "si"
+    assert "ignored" not in session.requests[1][2]["data"]
+    assert "IDToken1" not in session.requests[1][2]["data"]
+
+
+def test_login_redirect_loop_raises_auth_error() -> None:
+    class _FailingSession:
+        def request(self, method: str, url: str, **kwargs):
+            raise api.ClientError()
+
+    client = api.EnergiaXXIClient(_FailingSession(), "user", "password")
+
+    try:
+        asyncio.run(client._request_text("POST", api.LOGIN_ACTION))
+    except api.EnergiaXXIAuthError:
+        pass
+    else:
+        raise AssertionError("Expected EnergiaXXIAuthError")
+
+
+def test_unauthorized_response_is_authenticated_and_retried() -> None:
+    session = _Session(
+        [
+            _Response("", status=401),
+            _Response("login page"),
+            _Response("authenticated"),
+            _Response("private content"),
+        ]
+    )
+    client = api.EnergiaXXIClient(session, "user", "password")
+    client._authenticated = True
+
+    html = asyncio.run(client._get_private_page(api.CONSUMPTION_PATH))
+
+    assert html == "private content"
+    assert [request[0] for request in session.requests] == ["GET", "GET", "POST", "GET"]
+
+
+def test_second_unauthorized_response_raises_auth_error() -> None:
+    session = _Session(
+        [
+            _Response("", status=403),
+            _Response("login page"),
+            _Response("authenticated"),
+            _Response("", status=401),
+        ]
+    )
+    client = api.EnergiaXXIClient(session, "user", "password")
+    client._authenticated = True
+
+    try:
+        asyncio.run(client._get_private_page(api.CONSUMPTION_PATH))
+    except api.EnergiaXXIAuthError:
+        pass
+    else:
+        raise AssertionError("Expected EnergiaXXIAuthError")
+
+    assert len(session.requests) == 4
+
+
+def test_reset_authentication_forces_new_login() -> None:
+    session = _Session(
+        [
+            _Response("login page"),
+            _Response("authenticated"),
+            _Response("private content"),
+        ]
+    )
+    client = api.EnergiaXXIClient(session, "user", "password")
+    client._authenticated = True
+
+    client.reset_authentication()
+    html = asyncio.run(client._get_private_page(api.CONSUMPTION_PATH))
+
+    assert html == "private content"
+    assert [request[0] for request in session.requests] == ["GET", "POST", "GET"]
