@@ -217,13 +217,9 @@ class EnergiaXXIClient:
             if name in {"location", "loginurl", "service"}
         }
         if "alias" in login_page and "password" in login_page:
-            fields.update(
-                {
-                    "alias": self._username,
-                    "password": self._password,
-                    "rememberMe": "si",
-                }
-            )
+            # No "rememberMe": it asks the SSO for a persistent session. It is
+            # an optional checkbox, which browsers omit when unticked.
+            fields.update({"alias": self._username, "password": self._password})
         else:
             fields.update(
                 {

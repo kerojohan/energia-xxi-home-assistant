@@ -171,7 +171,8 @@ def test_current_login_form_uses_alias_and_password_fields() -> None:
     assert session.requests[1][2]["data"]["alias"] == "user"
     assert session.requests[1][2]["data"]["password"] == "password"
     assert session.requests[1][2]["data"]["service"] == "/oficina/gestion-online.html"
-    assert session.requests[1][2]["data"]["rememberMe"] == "si"
+    # No persistent ("remember me") portal session.
+    assert "rememberMe" not in session.requests[1][2]["data"]
     assert "ignored" not in session.requests[1][2]["data"]
     assert "IDToken1" not in session.requests[1][2]["data"]
 
