@@ -39,6 +39,10 @@ MAX_RESPONSE_BYTES = 5 * 1024 * 1024
 _READ_CHUNK_BYTES = 64 * 1024
 REQUEST_TIMEOUT = ClientTimeout(total=60, connect=20)
 
+# One request per billing period is made on every update; the period list
+# comes from the portal, so bound it (far more than the portal shows).
+MAX_HISTORICAL_PERIODS = 36
+
 # Hidden login form fields posted back to the portal (allowlist).
 LOGIN_FORM_FIELDS = frozenset({"location", "loginurl", "service"})
 
@@ -378,9 +382,18 @@ class EnergiaXXIClient:
         consumptions = self._parse_current_consumptions(combo)
         period_parser = _PeriodParser()
         period_parser.feed(combo)
-        for period in period_parser.periods:
-            if period.get("isperiodactual") == "true":
-                continue
+        historical = [
+            period
+            for period in period_parser.periods
+            if period.get("isperiodactual") != "true"
+        ]
+        if len(historical) > MAX_HISTORICAL_PERIODS:
+            _LOGGER.debug(
+                "Portal offers %s historical periods; fetching the first %s",
+                len(historical),
+                MAX_HISTORICAL_PERIODS,
+            )
+        for period in historical[:MAX_HISTORICAL_PERIODS]:
             detail = await self._request_text(
                 "POST",
                 CONSUMPTION_DETAIL_PATH,

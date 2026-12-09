@@ -544,3 +544,40 @@ async def test_read_text_against_a_real_aiohttp_response(
             async with session.get(server.make_url(path)) as response:
                 with pytest.raises(api.EnergiaXXIError, match="too large"):
                     await api._read_text(response)
+
+
+def test_historical_period_requests_are_capped() -> None:
+    options = "".join(
+        f'<option fechaIni="{day:02d}/01/2020" isPeriodActual="false">p</option>'
+        for day in range(1, 101)
+    )
+    combo = (
+        'arrayConsumptionByDay = "2026-07-24=1-2";'
+        f'<select id="periodo_consumo">{options}</select>'
+    )
+    detail = (
+        'arrayDates = "2026-07-20"; arryHighArea = "1"; '
+        'arryRestArea = "1"; arryLowArea = "1";'
+    )
+
+    class _PortalSession:
+        def __init__(self) -> None:
+            self.detail_requests = 0
+
+        def request(self, method: str, url: str, **kwargs):
+            if "ComsumCombo" in url:
+                return _Response(combo)
+            self.detail_requests += 1
+            return _Response(detail)
+
+    session = _PortalSession()
+    client = api.EnergiaXXIClient(session, "user", "password")
+    contract = api.Contract(number="123456789", label="x", attributes={})
+
+    consumptions = asyncio.run(client._get_all_consumptions("", contract))
+
+    assert session.detail_requests == 36
+    assert [item.date.isoformat() for item in consumptions] == [
+        "2026-07-21",
+        "2026-07-25",
+    ]
