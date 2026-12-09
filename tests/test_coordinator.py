@@ -184,3 +184,93 @@ async def test_invalid_energy_values_do_not_poison_the_sum(
         ("2026-07-22", 8.25, 15.75),
         ("2026-07-25", 2.0, 17.75),
     ]
+
+
+def _assert_continuous(rows: list[tuple[str, float, float]]) -> None:
+    """Each stored sum must be the previous sum plus that day's value."""
+    previous = 0.0
+    for day, state, total in rows:
+        assert total == pytest.approx(previous + state), day
+        previous = total
+
+
+async def _import(
+    hass: HomeAssistant,
+    coordinator: EnergiaXXICoordinator,
+    client: MagicMock,
+    data: EnergiaXXIData,
+) -> None:
+    client.async_get_data.return_value = data
+    await coordinator.async_refresh()
+    assert coordinator.last_update_success is True
+    await async_wait_recording_done(hass)
+
+
+@pytest.fixture
+def portal_client() -> MagicMock:
+    client = MagicMock()
+    client.async_get_data = AsyncMock()
+    return client
+
+
+async def test_sliding_window_keeps_the_sum_continuous(
+    hass: HomeAssistant, config_entry: MockConfigEntry, portal_client: MagicMock
+) -> None:
+    coordinator = _coordinator(hass, config_entry, portal_client)
+
+    await _import(hass, coordinator, portal_client, _data((20, 1), (21, 2), (22, 3)))
+    # The portal's window moves forward: day 20 is no longer returned.
+    await _import(hass, coordinator, portal_client, _data((21, 2), (22, 3), (23, 4)))
+
+    rows = await _energy_rows(hass)
+    assert rows == [
+        ("2026-07-20", 1.0, 1.0),
+        ("2026-07-21", 2.0, 3.0),
+        ("2026-07-22", 3.0, 6.0),
+        ("2026-07-23", 4.0, 10.0),
+    ]
+    _assert_continuous(rows)
+
+
+async def test_reimporting_the_same_window_is_idempotent(
+    hass: HomeAssistant, config_entry: MockConfigEntry, portal_client: MagicMock
+) -> None:
+    coordinator = _coordinator(hass, config_entry, portal_client)
+    window = _data((20, 1.5), (21, 2.25), (22, 3))
+
+    await _import(hass, coordinator, portal_client, window)
+    first = await _energy_rows(hass)
+    await _import(hass, coordinator, portal_client, window)
+
+    assert await _energy_rows(hass) == first
+    assert first[-1] == ("2026-07-22", 3.0, 6.75)
+
+
+async def test_gap_continues_from_the_last_stored_sum(
+    hass: HomeAssistant, config_entry: MockConfigEntry, portal_client: MagicMock
+) -> None:
+    coordinator = _coordinator(hass, config_entry, portal_client)
+
+    await _import(hass, coordinator, portal_client, _data((1, 1), (2, 2)))
+    # Home Assistant was offline: the new window doesn't overlap.
+    await _import(hass, coordinator, portal_client, _data((20, 5), (21, 6)))
+
+    rows = await _energy_rows(hass)
+    assert rows[-2:] == [("2026-07-20", 5.0, 8.0), ("2026-07-21", 6.0, 14.0)]
+    _assert_continuous(rows)
+
+
+async def test_older_history_recomputes_the_whole_window(
+    hass: HomeAssistant, config_entry: MockConfigEntry, portal_client: MagicMock
+) -> None:
+    coordinator = _coordinator(hass, config_entry, portal_client)
+
+    await _import(hass, coordinator, portal_client, _data((22, 3), (23, 4)))
+    # The portal now returns history older than anything stored.
+    await _import(
+        hass, coordinator, portal_client, _data((20, 1), (21, 2), (22, 3), (23, 4))
+    )
+
+    rows = await _energy_rows(hass)
+    assert rows[-1] == ("2026-07-23", 4.0, 10.0)
+    _assert_continuous(rows)

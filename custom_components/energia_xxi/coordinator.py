@@ -5,12 +5,17 @@ import math
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
+from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.models import (
     StatisticData,
     StatisticMeanType,
     StatisticMetaData,
 )
-from homeassistant.components.recorder.statistics import async_add_external_statistics
+from homeassistant.components.recorder.statistics import (
+    async_add_external_statistics,
+    get_last_statistics,
+    statistics_during_period,
+)
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfEnergy
 from homeassistant.core import HomeAssistant
@@ -33,6 +38,10 @@ _TIME_ZONE = ZoneInfo("Europe/Madrid")
 # Each refresh can log in to the portal; repeated logins risk a CAPTCHA or an
 # account lockout.
 MANUAL_REFRESH_COOLDOWN = timedelta(minutes=5)
+
+# How far back to look for the stored row preceding an import. A gap longer
+# than this right before an overlapping window is the only case not covered.
+STATISTICS_LOOKBACK = timedelta(days=730)
 
 
 class EnergiaXXICoordinator(DataUpdateCoordinator[EnergiaXXIData]):
@@ -87,10 +96,41 @@ class EnergiaXXICoordinator(DataUpdateCoordinator[EnergiaXXIData]):
             # portal details.
             _LOGGER.debug("Unable to update Energía XXI data: %s", err)
             raise UpdateFailed(str(err)) from None
-        self._import_statistics(data)
+        await self._async_import_statistics(data)
         return data
 
-    def _import_statistics(self, data: EnergiaXXIData) -> None:
+    async def _async_sum_before(self, statistic_id: str, start: datetime) -> float:
+        """Return the stored sum of the last row strictly before start.
+
+        Imports continue from it, so re-imports are idempotent and the sum
+        stays continuous when the portal's history window slides. With nothing
+        stored before start (fresh install, or older history than ever seen),
+        the sum starts from zero.
+        """
+        recorder = get_instance(self.hass)
+        last = await recorder.async_add_executor_job(
+            get_last_statistics, self.hass, 1, statistic_id, True, {"sum"}
+        )
+        rows = last.get(statistic_id)
+        if not rows:
+            return 0.0
+        if rows[0]["start"] < start.timestamp():
+            # Pure append, or a gap after the last stored day.
+            return rows[0].get("sum") or 0.0
+        before = await recorder.async_add_executor_job(
+            statistics_during_period,
+            self.hass,
+            start - STATISTICS_LOOKBACK,
+            start,
+            {statistic_id},
+            "hour",
+            None,
+            {"sum"},
+        )
+        rows = before.get(statistic_id)
+        return (rows[-1].get("sum") or 0.0) if rows else 0.0
+
+    async def _async_import_statistics(self, data: EnergiaXXIData) -> None:
         energy_id = f"{DOMAIN}:{self.entry.unique_id}_daily_energy"
         energy_metadata = StatisticMetaData(
             mean_type=StatisticMeanType.NONE,
@@ -101,14 +141,22 @@ class EnergiaXXICoordinator(DataUpdateCoordinator[EnergiaXXIData]):
             unit_class="energy",
             unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         )
-        energy_sum = 0.0
-        energy_statistics = []
-        for item in data.consumptions:
+        consumptions = []
+        for item in sorted(data.consumptions, key=lambda item: item.date):
             # The parser already validates; a bad value must never reach the
             # cumulative sum, which would poison every later row.
             if not is_valid_daily_energy(item.energy_kwh):
                 _LOGGER.debug("Not importing invalid consumption for %s", item.date)
                 continue
+            consumptions.append(item)
+        energy_sum = 0.0
+        if consumptions:
+            energy_sum = await self._async_sum_before(
+                energy_id,
+                datetime.combine(consumptions[0].date, time.min, _TIME_ZONE),
+            )
+        energy_statistics = []
+        for item in consumptions:
             energy_sum += item.energy_kwh
             energy_statistics.append(
                 StatisticData(
