@@ -140,3 +140,45 @@ async def test_new_entry_title_does_not_contain_the_address(
         CONF_PASSWORD: "secret",
         CONF_CONTRACT: CONTRACT,
     }
+
+
+async def test_reauth_with_a_different_account_is_rejected(
+    hass: HomeAssistant, portal: AsyncMock, no_setup: None
+) -> None:
+    entry = _entry()
+    entry.add_to_hass(hass)
+    other_account = '<option value="555000111" hasConsum="true">z</option>'
+    portal.async_get_contracts.return_value = EnergiaXXIClient(
+        None, "", ""
+    )._parse_contracts(other_account)
+
+    result = await entry.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_USERNAME: "someone-else", CONF_PASSWORD: "theirs"}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reauth_confirm"
+    assert result["errors"] == {"base": "wrong_account"}
+    assert entry.data[CONF_USERNAME] == "user"
+    assert entry.data[CONF_PASSWORD] == "old-password"
+
+
+async def test_reauth_with_the_same_account_updates_credentials(
+    hass: HomeAssistant, portal: AsyncMock, no_setup: None
+) -> None:
+    entry = _entry()
+    entry.add_to_hass(hass)
+
+    result = await entry.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_USERNAME: "user", CONF_PASSWORD: "new-password"}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert entry.data == {
+        CONF_USERNAME: "user",
+        CONF_PASSWORD: "new-password",
+        CONF_CONTRACT: CONTRACT,
+    }

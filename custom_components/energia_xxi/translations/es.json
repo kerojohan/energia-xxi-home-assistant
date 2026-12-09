@@ -27,7 +27,8 @@
     "error": {
       "cannot_connect": "No se ha podido conectar u obtener los contratos",
       "invalid_auth": "Autenticación incorrecta",
-      "unknown": "Error inesperado"
+      "unknown": "Error inesperado",
+      "wrong_account": "Estas credenciales son de una cuenta que no tiene el contrato configurado"
     },
     "abort": {
       "already_configured": "Este contrato ya está configurado",

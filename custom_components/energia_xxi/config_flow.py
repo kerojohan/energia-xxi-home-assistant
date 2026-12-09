@@ -89,9 +89,13 @@ class EnergiaXXIConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_reauth_confirm(self, user_input: dict[str, Any] | None = None):
         errors: dict[str, str] = {}
         if user_input is not None:
-            _, error = await self._async_validate_credentials(user_input)
+            contracts, error = await self._async_validate_credentials(user_input)
             if error:
                 errors["base"] = error
+            elif self._reauth_entry.data[CONF_CONTRACT] not in contracts:
+                # Valid credentials, but for an account that can't see the
+                # configured contract.
+                errors["base"] = "wrong_account"
             else:
                 return self.async_update_reload_and_abort(
                     self._reauth_entry,
