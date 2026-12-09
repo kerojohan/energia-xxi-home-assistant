@@ -53,8 +53,21 @@ Severity scale:
   the frontend receives.
 - The response-size cap is checked against a real aiohttp server on
   localhost.
-- HA 2026.12.1 behavior (N1) was checked by reading its recorder source: no
-  test harness for 2026.12 was published at the time.
+- No test harness for HA 2026.11 or 2026.12 is published yet (the newest,
+  0.13.375, pins 2026.10.4). N1 was therefore also checked on HA 2026.12.1
+  directly. Each tree's statistics import ran against HA's real
+  `async_add_external_statistics`, with only the recorder queue mocked. The
+  original code is rejected ("Statistics metadata must specify mean_type");
+  the fixed code queues both statistics.
+- hassfest ran locally from Home Assistant core sources at 2026.10.4 and
+  2026.12.1. The 2026.12.1 run is what the CI container runs today. Both
+  report 0 invalid integrations. A copy with an invalid manifest fails, so the
+  run does check. 2026.12.1 adds three warnings about the brand images, which
+  this work didn't touch: `dark_icon.png` is identical to `icon.png`, and the
+  logos are 77 px tall, under the 128 px minimum.
+- HACS validation was not run. It checks the GitHub repository itself
+  (description, topics, releases), not just the files, and needs the GitHub
+  API and the Docker image. The Docker daemon isn't available here.
 
 ## Findings
 
