@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Generator
+from http import HTTPStatus
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
@@ -13,7 +14,9 @@ from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.selector import TextSelector, TextSelectorType
+from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.typing import ClientSessionGenerator
 
 from custom_components.energia_xxi.api import Contract, EnergiaXXIClient
 from custom_components.energia_xxi.const import CONF_CONTRACT, DOMAIN
@@ -182,3 +185,22 @@ async def test_reauth_with_the_same_account_updates_credentials(
         CONF_PASSWORD: "new-password",
         CONF_CONTRACT: CONTRACT,
     }
+
+
+async def test_user_form_reaches_the_frontend_with_masked_password(
+    hass: HomeAssistant, hass_client: ClientSessionGenerator
+) -> None:
+    # What the frontend actually receives (schema serialized by HA's API).
+    assert await async_setup_component(hass, "config", {})
+    client = await hass_client()
+
+    response = await client.post(
+        "/api/config/config_entries/flow", json={"handler": DOMAIN}
+    )
+
+    assert response.status == HTTPStatus.OK
+    fields = {field["name"]: field for field in (await response.json())["data_schema"]}
+    password = fields[CONF_PASSWORD]["selector"]["text"]
+    assert password["type"] == "password"
+    assert password["autocomplete"] == "current-password"
+    assert fields[CONF_USERNAME]["selector"]["text"]["autocomplete"] == "username"
