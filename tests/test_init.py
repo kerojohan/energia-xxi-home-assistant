@@ -2,12 +2,17 @@
 
 from unittest.mock import MagicMock
 
+from homeassistant.components.recorder.statistics import get_metadata
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.loader import async_get_integration
 from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.components.recorder.common import (
+    async_wait_recording_done,
+)
 
 from custom_components.energia_xxi.api import (
     EnergiaXXIAuthError,
@@ -105,3 +110,30 @@ async def test_new_entry_entity_ids_do_not_contain_the_address(
         "sensor.contrato_4321_latest_bill",
         "sensor.contrato_4321_latest_daily_energy",
     ]
+
+
+async def test_renaming_an_old_entry_renames_device_and_statistics(
+    hass: HomeAssistant, config_entry: MockConfigEntry, mock_client: MagicMock
+) -> None:
+    # Older entries are titled with the address; the README tells users to
+    # rename them.
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    hass.config_entries.async_update_entry(config_entry, title="Contrato 4321")
+    assert await hass.config_entries.async_reload(config_entry.entry_id)
+    await hass.async_block_till_done()
+    await async_wait_recording_done(hass)
+
+    (device,) = dr.async_entries_for_config_entry(
+        dr.async_get(hass), config_entry.entry_id
+    )
+    assert device.identifiers == {(DOMAIN, CONTRACT)}
+    assert device.name == "Contrato 4321"
+    metadata = await hass.async_add_executor_job(
+        lambda: get_metadata(hass, statistic_ids={f"{DOMAIN}:{CONTRACT}_daily_energy"})
+    )
+    assert metadata[f"{DOMAIN}:{CONTRACT}_daily_energy"][1]["name"] == (
+        "Contrato 4321 daily energy"
+    )
