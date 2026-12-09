@@ -66,6 +66,7 @@ También puedes hacerlo manualmente:
 ├── config_flow.py
 ├── const.py
 ├── coordinator.py
+├── diagnostics.py
 ├── manifest.json
 ├── sensor.py
 ├── strings.json
@@ -89,7 +90,7 @@ O sigue estos pasos:
 4. Introduce el usuario y la contraseña del área de cliente.
 5. Selecciona el contrato que quieres importar.
 
-Las credenciales se guardan en la entrada de configuración de Home Assistant. No deben añadirse a `configuration.yaml`, al repositorio ni a los registros de diagnóstico.
+El contrato se muestra con su dirección solo durante la selección, para distinguir varios suministros. La entrada se crea con el nombre `Contrato ••••1234` (últimos cuatro dígitos del contrato), no con la dirección. Consulta [Privacidad y seguridad](#privacidad-y-seguridad).
 
 ## Entidades creadas
 
@@ -99,9 +100,9 @@ La integración crea un dispositivo por contrato seleccionado con estas entidade
 | --- | --- |
 | **Última energía diaria** | Último consumo diario completo publicado por Energía XXI, en kWh. |
 | **Última factura** | Importe de la factura más reciente disponible, en EUR. |
-| **Actualizar Energía** | Reinicia la sesión y solicita inmediatamente una nueva consulta de consumos y facturas. |
+| **Actualizar Energía** | Solicita una nueva consulta de consumos y facturas. Aparece en la sección **Diagnóstico** del dispositivo. |
 
-Los identificadores exactos de las entidades dependen del nombre y dirección asociados al contrato.
+Los identificadores de las entidades se generan a partir del nombre de la entrada (por ejemplo, empiezan por `sensor.contrato_1234_`). Las instalaciones creadas con versiones anteriores conservan sus identificadores, que pueden incluir la dirección: consulta [Privacidad y seguridad](#privacidad-y-seguridad) para cambiarlos.
 
 ## Estadísticas históricas
 
@@ -197,7 +198,9 @@ La integración consulta Energía XXI automáticamente cada 12 horas. No es nece
 Para actualizar manualmente:
 
 1. Abre el dispositivo de Energía XXI.
-2. Pulsa la entidad **Actualizar Energía**. El botón permanece disponible si falla la conexión y fuerza una nueva sesión.
+2. Pulsa la entidad **Actualizar Energía**, en la sección **Diagnóstico**. El botón permanece disponible aunque falle la conexión.
+
+Para no saturar el área de cliente (y evitar CAPTCHA o bloqueos de la cuenta), el botón admite **una pulsación cada 5 minutos**; si lo pulsas antes, Home Assistant indica cuánto falta. La sesión existente se reutiliza y solo se inicia sesión de nuevo si el portal la ha caducado o si la última actualización falló.
 
 También puedes usar el botón en paneles y automatizaciones mediante la acción `button.press`.
 
@@ -269,7 +272,9 @@ El sensor local debe tener estadísticas de larga duración y comportarse como u
 
 ### Los datos no están actualizados
 
-Energía XXI no publica los consumos en tiempo real. Pulsa **Actualizar Energía** para reconectar y comprobar si hay información nueva, pero Home Assistant no puede importar datos que todavía no estén disponibles en la web.
+Energía XXI no publica los consumos en tiempo real. Pulsa **Actualizar Energía** para comprobar si hay información nueva, pero Home Assistant no puede importar datos que todavía no estén disponibles en la web.
+
+Si el área de cliente no responde o devuelve un error del servidor, la integración lo trata como un fallo temporal y vuelve a intentarlo; no pide de nuevo las credenciales. Solo se solicita volver a autenticarse cuando el portal rechaza el usuario o la contraseña.
 
 ## Registro de depuración
 
@@ -284,7 +289,9 @@ logger:
 
 Reinicia Home Assistant, reproduce el problema y revisa **Ajustes → Sistema → Registros**.
 
-Antes de publicar un registro en GitHub, elimina cualquier dato personal, dirección, número de contrato, CUPS, cookie o token de sesión.
+La integración no registra credenciales, cookies, formularios ni el contenido de las páginas, y los errores solo incluyen el tipo de error y el código HTTP. Aun así, revisa el registro antes de publicarlo en GitHub y elimina cualquier dato personal, dirección, número de contrato o CUPS que pueda aparecer en mensajes de otros componentes.
+
+Siempre que sea posible, adjunta el **diagnóstico** en lugar del registro: abre **Ajustes → Dispositivos y servicios → Energía XXI**, pulsa el menú **⋮** de la entrada y elige **Descargar diagnóstico**. Ese archivo oculta automáticamente los datos personales (ver [Privacidad y seguridad](#privacidad-y-seguridad)).
 
 ## Informar de errores
 
@@ -295,9 +302,39 @@ Incluye:
 - Versión de Home Assistant.
 - Versión de la integración.
 - Descripción del problema.
-- Registros relevantes previamente anonimizados.
+- El diagnóstico descargado o registros relevantes previamente anonimizados.
 
-No publiques nunca tu usuario, contraseña, CUPS, número de contrato ni documentos de facturación.
+No publiques nunca tu usuario, contraseña, CUPS, número de contrato ni documentos de facturación. Para informar de un problema de seguridad, sigue [SECURITY.md](SECURITY.md) en lugar de abrir una incidencia pública.
+
+## Privacidad y seguridad
+
+### Qué se guarda
+
+- **Usuario y contraseña** del área de cliente, en la entrada de configuración de Home Assistant (`.storage/core.config_entries`). Se guardan en texto plano, como en la mayoría de integraciones en la nube, porque el portal no ofrece tokens de acceso: protege las copias de seguridad de Home Assistant. No los añadas a `configuration.yaml` ni al repositorio.
+- **Número de contrato**: identifica la entrada y forma parte de los identificadores de las estadísticas (`energia_xxi:<contrato>_daily_energy` y `energia_xxi:<contrato>_bill_amount`).
+- **Consumo diario e importes de facturas**, como estadísticas de larga duración en la base de datos de Home Assistant.
+
+La integración solo se comunica con `https://www.energiaxxi.com`, usa endpoints privados no documentados del área de cliente, no solicita una sesión persistente ("recordarme") y no envía telemetría.
+
+### Qué oculta el diagnóstico
+
+El diagnóstico descargable sustituye por `**REDACTED**`:
+
+- usuario y contraseña;
+- número de contrato y nombre de la entrada;
+- CUPS, dirección y titular;
+- cookies y tokens.
+
+De los datos importados solo incluye el número de días y facturas y el rango de fechas, no los consumos diarios.
+
+### Instalaciones anteriores con la dirección en el nombre
+
+Las entradas creadas antes de esta versión conservan su nombre (la dirección del suministro), y con él el nombre del dispositivo, el de las estadísticas y los identificadores de entidad. Para eliminar la dirección:
+
+1. En **Ajustes → Dispositivos y servicios → Energía XXI**, usa **⋮ → Renombrar** en la entrada y pon, por ejemplo, `Contrato 1234`. El dispositivo y las estadísticas toman el nuevo nombre al recargar la integración.
+2. Si los identificadores de entidad incluyen la dirección, cámbialos en la configuración de cada entidad. Revisa después tus automatizaciones y paneles.
+
+Los identificadores de las estadísticas no cambian, así que el histórico se conserva.
 
 ## Desarrollo
 
