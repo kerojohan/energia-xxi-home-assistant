@@ -1,0 +1,8 @@
+version: 2
+updates:
+  # Bumps the SHA-pinned actions in .github/workflows (and their version
+  # comments). hacs/action is pinned to a main commit and needs manual bumps.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
