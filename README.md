@@ -301,9 +301,11 @@ No publiques nunca tu usuario, contraseña, CUPS, número de contrato ni documen
 
 ## Desarrollo
 
+Las pruebas usan `pytest-homeassistant-custom-component`, que requiere Python 3.14:
+
 ```bash
-python -m venv .venv
-.venv/bin/pip install ruff pytest aiohttp
+python3.14 -m venv .venv
+.venv/bin/pip install -r requirements_test.txt
 .venv/bin/ruff check .
 .venv/bin/ruff format --check .
 .venv/bin/pytest
