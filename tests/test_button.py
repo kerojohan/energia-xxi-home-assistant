@@ -9,7 +9,7 @@ import pytest
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN
 from homeassistant.components.button import SERVICE_PRESS
-from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.const import ATTR_ENTITY_ID, EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -97,3 +97,36 @@ async def test_press_after_failed_update_forces_a_new_login(
 
     mock_client.reset_authentication.assert_called_once()
     assert coordinator.last_update_success is True
+
+
+async def test_button_is_a_diagnostic_entity(
+    hass: HomeAssistant, config_entry: MockConfigEntry, mock_client: MagicMock
+) -> None:
+    entity_id = await _setup(hass, config_entry)
+
+    entry = er.async_get(hass).async_get(entity_id)
+    assert entry is not None
+    assert entry.entity_category is EntityCategory.DIAGNOSTIC
+
+
+async def test_existing_button_moves_to_diagnostic(
+    hass: HomeAssistant, config_entry: MockConfigEntry, mock_client: MagicMock
+) -> None:
+    config_entry.add_to_hass(hass)
+    registry = er.async_get(hass)
+    existing = registry.async_get_or_create(
+        BUTTON_DOMAIN,
+        DOMAIN,
+        f"{CONTRACT}_refresh_data",
+        config_entry=config_entry,
+        suggested_object_id="mi_casa_reconnect_and_refresh",
+    )
+    assert existing.entity_category is None
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    updated = registry.async_get(existing.entity_id)
+    assert updated is not None
+    assert updated.entity_id == "button.mi_casa_reconnect_and_refresh"
+    assert updated.entity_category is EntityCategory.DIAGNOSTIC

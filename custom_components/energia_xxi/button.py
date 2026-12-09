@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from homeassistant.components.button import ButtonEntity
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -21,6 +22,7 @@ async def async_setup_entry(
 
 class EnergiaXXIRefreshButton(CoordinatorEntity[EnergiaXXICoordinator], ButtonEntity):
     _attr_available = True
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_has_entity_name = True
     _attr_icon = "mdi:cloud-sync"
     _attr_translation_key = "refresh_data"
