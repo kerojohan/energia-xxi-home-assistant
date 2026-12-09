@@ -465,7 +465,7 @@ def test_login_form_parsing_is_linear() -> None:
     elapsed = time.perf_counter() - started
 
     assert elapsed < 1.0
-    assert fields == {"alias": "user", "password": "password"}
+    assert fields == {"alias": "user", "password": "password", "rememberMe": "si"}
 
 
 def test_requests_use_an_explicit_timeout() -> None:
