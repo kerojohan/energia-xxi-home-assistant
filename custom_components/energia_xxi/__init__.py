@@ -19,8 +19,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: EnergiaXXIConfigEntry) -
     )
     coordinator = EnergiaXXICoordinator(hass, entry, client)
     entry.runtime_data = coordinator
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    # Raises ConfigEntryNotReady (or starts reauth) before any entity exists.
     await coordinator.async_config_entry_first_refresh()
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
 
