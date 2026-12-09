@@ -11,8 +11,10 @@ from typing import Any
 
 from aiohttp import (
     ClientError,
+    ClientResponse,
     ClientResponseError,
     ClientSession,
+    ClientTimeout,
     TooManyRedirects,
 )
 
@@ -30,6 +32,15 @@ CONSUMPTION_DETAIL_PATH = (
 BILL_LIST_PATH = (
     "/sites/Satellite?c=Page&pagename=SiteEntry_IB_ES%2FBill_Search%2FSearch_List"
 )
+
+# Portal pages are well under 1 MiB. HTML is parsed on the event loop, so cap
+# what we read and parse.
+MAX_RESPONSE_BYTES = 5 * 1024 * 1024
+_READ_CHUNK_BYTES = 64 * 1024
+REQUEST_TIMEOUT = ClientTimeout(total=60, connect=20)
+
+# Hidden login form fields posted back to the portal (allowlist).
+LOGIN_FORM_FIELDS = frozenset({"location", "loginurl", "service"})
 
 # Sanity bounds for values parsed from portal HTML. 5,000 kWh/day is about
 # 208 kW running all day, far above any supply Energía XXI serves.
@@ -104,6 +115,23 @@ class Bill:
 class EnergiaXXIData:
     consumptions: list[Consumption]
     bills: list[Bill]
+
+
+class _LoginFormParser(HTMLParser):
+    """Collect the allowlisted hidden fields of the login form."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.fields: dict[str, str] = {}
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag != "input":
+            return
+        values = {key.lower(): value for key, value in attrs}
+        name = values.get("name")
+        value = values.get("value")
+        if name in LOGIN_FORM_FIELDS and value is not None:
+            self.fields[name] = value
 
 
 class _ContractParser(HTMLParser):
@@ -183,6 +211,24 @@ class _BillParser(HTMLParser):
         self.bills.append(Bill(date=bill_date, amount_eur=amount))
 
 
+async def _read_text(response: ClientResponse) -> str:
+    """Read at most MAX_RESPONSE_BYTES of the body and decode it leniently."""
+    if (
+        response.content_length is not None
+        and response.content_length > MAX_RESPONSE_BYTES
+    ):
+        raise EnergiaXXIError("Energía XXI response is too large")
+    body = bytearray()
+    async for chunk in response.content.iter_chunked(_READ_CHUNK_BYTES):
+        body += chunk
+        if len(body) > MAX_RESPONSE_BYTES:
+            raise EnergiaXXIError("Energía XXI response is too large")
+    try:
+        return body.decode(response.charset or "utf-8", errors="replace")
+    except LookupError:
+        return body.decode("utf-8", errors="replace")
+
+
 class EnergiaXXIClient:
     def __init__(self, session: ClientSession, username: str, password: str) -> None:
         self._session = session
@@ -193,6 +239,7 @@ class EnergiaXXIClient:
     async def _request_text(
         self, method: str, path: str, *, retry_auth: bool = True, **kwargs: Any
     ) -> str:
+        kwargs.setdefault("timeout", REQUEST_TIMEOUT)
         try:
             async with self._session.request(
                 method, f"{BASE_URL}{path}", **kwargs
@@ -200,7 +247,7 @@ class EnergiaXXIClient:
                 status = response.status
                 if status not in (401, 403):
                     response.raise_for_status()
-                    html = await response.text()
+                    html = await _read_text(response)
                 else:
                     html = ""
         except (TimeoutError, ClientError) as err:
@@ -254,15 +301,9 @@ class EnergiaXXIClient:
     async def authenticate(self) -> None:
         self._authenticated = False
         login_page = await self._request_text("GET", LOGIN_PATH, retry_auth=False)
-        fields = {
-            name: value
-            for name, value in re.findall(
-                r'<input[^>]+name=["\']([^"\']+)["\'][^>]+value=["\']([^"\']*)',
-                login_page,
-                re.IGNORECASE,
-            )
-            if name in {"location", "loginurl", "service"}
-        }
+        form_parser = _LoginFormParser()
+        form_parser.feed(login_page)
+        fields = dict(form_parser.fields)
         if "alias" in login_page and "password" in login_page:
             # No "rememberMe": it asks the SSO for a persistent session. It is
             # an optional checkbox, which browsers omit when unticked.

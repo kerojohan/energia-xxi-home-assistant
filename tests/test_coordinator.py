@@ -64,6 +64,15 @@ async def test_update_failure_log_has_no_exception_chain(
     assert "ST-SECRET" not in caplog.text
 
 
+def _chunks(body: bytes):
+    """Stand-in for aiohttp's StreamReader.iter_chunked."""
+
+    async def iter_chunked(size: int):
+        yield body
+
+    return iter_chunked
+
+
 class _OutageSession:
     """The login page loads, then the login POST fails with a 503."""
 
@@ -77,7 +86,9 @@ class _OutageSession:
         response.__aexit__ = AsyncMock(return_value=None)
         if method == "GET":
             response.status = 200
-            response.text = AsyncMock(return_value="<form>alias password</form>")
+            response.content_length = None
+            response.charset = "utf-8"
+            response.content.iter_chunked = _chunks(b"<form>alias password</form>")
         else:
             response.status = 503
             response.raise_for_status.side_effect = ClientResponseError(

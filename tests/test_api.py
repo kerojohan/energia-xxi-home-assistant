@@ -2,6 +2,7 @@ import asyncio
 import importlib.util
 import logging
 import sys
+import time
 import traceback
 from pathlib import Path
 
@@ -9,9 +10,12 @@ import pytest
 from aiohttp import (
     ClientConnectionError,
     ClientResponseError,
+    ClientSession,
+    ClientTimeout,
     RequestInfo,
     ServerTimeoutError,
     TooManyRedirects,
+    web,
 )
 from multidict import CIMultiDict, CIMultiDictProxy
 from yarl import URL
@@ -65,10 +69,35 @@ def test_historical_consumption_dates_are_shifted_to_the_consumption_day() -> No
     ]
 
 
+class _Content:
+    """Minimal stand-in for aiohttp's StreamReader."""
+
+    def __init__(self, body: bytes) -> None:
+        self._body = body
+        self.bytes_read = 0
+
+    async def iter_chunked(self, size: int):
+        for start in range(0, len(self._body), size):
+            chunk = self._body[start : start + size]
+            self.bytes_read += len(chunk)
+            yield chunk
+
+
 class _Response:
-    def __init__(self, text: str, status: int = 200) -> None:
-        self._text = text
+    def __init__(
+        self,
+        text: str | bytes,
+        status: int = 200,
+        *,
+        content_length: int | None = None,
+        charset: str | None = "utf-8",
+    ) -> None:
+        body = text if isinstance(text, bytes) else text.encode()
+        self._text = body.decode(charset or "utf-8", errors="replace")
         self.status = status
+        self.content = _Content(body)
+        self.content_length = content_length
+        self.charset = charset
 
     async def __aenter__(self):
         return self
@@ -397,3 +426,121 @@ def test_bills_skip_invalid_amounts_and_keep_credit_notes() -> None:
         api.Bill(date=api.date(2026, 7, 4), amount_eur=-12.5),
         api.Bill(date=api.date(2026, 7, 5), amount_eur=45.1),
     ]
+
+
+def _login_fields(login_page: str) -> dict[str, str]:
+    session = _Session([_Response(login_page), _Response("authenticated")])
+    client = api.EnergiaXXIClient(session, "user", "password")
+    asyncio.run(client.authenticate())
+    return session.requests[1][2]["data"]
+
+
+def test_login_form_fields_are_read_in_any_attribute_order() -> None:
+    fields = _login_fields(
+        '<form id="loginFormMain">alias password'
+        '<input value="ib-es-mr" type="hidden" name="location">'
+        "<INPUT NAME='service' VALUE='/oficina/gestion-online.html'>"
+        "</form>"
+    )
+
+    assert fields["location"] == "ib-es-mr"
+    assert fields["service"] == "/oficina/gestion-online.html"
+
+
+def test_login_form_values_are_unescaped_like_a_browser_would() -> None:
+    fields = _login_fields(
+        '<form>alias password<input name="loginurl" value="/login.html?a=1&amp;b=2">'
+    )
+
+    assert fields["loginurl"] == "/login.html?a=1&b=2"
+
+
+def test_login_form_parsing_is_linear() -> None:
+    # One unterminated tag with many name= attributes made the old regex
+    # quadratic (about 2.7 s for this input, 4 minutes at 1 MiB), blocking
+    # Home Assistant's event loop.
+    page = "<form>alias password<input" + ' name="a"' * 12_000
+
+    started = time.perf_counter()
+    fields = _login_fields(page)
+    elapsed = time.perf_counter() - started
+
+    assert elapsed < 1.0
+    assert fields == {"alias": "user", "password": "password"}
+
+
+def test_requests_use_an_explicit_timeout() -> None:
+    session = _Session([_Response("private content")])
+    client = api.EnergiaXXIClient(session, "user", "password")
+
+    asyncio.run(client._request_text("GET", api.CONSUMPTION_PATH))
+
+    timeout = session.requests[0][2]["timeout"]
+    assert isinstance(timeout, ClientTimeout)
+    assert timeout.total == 60
+    assert timeout.connect == 20
+
+
+def test_response_over_size_cap_is_rejected_by_content_length() -> None:
+    response = _Response("small body", content_length=api.MAX_RESPONSE_BYTES + 1)
+    client = api.EnergiaXXIClient(_Session([response]), "user", "password")
+
+    with pytest.raises(api.EnergiaXXIError, match="too large"):
+        asyncio.run(client._request_text("GET", api.CONSUMPTION_PATH))
+
+    assert response.content.bytes_read == 0
+
+
+def test_streamed_response_over_size_cap_is_rejected() -> None:
+    # No Content-Length (chunked): reading stops just past the cap.
+    response = _Response(b"x" * (api.MAX_RESPONSE_BYTES * 2))
+    client = api.EnergiaXXIClient(_Session([response]), "user", "password")
+
+    with pytest.raises(api.EnergiaXXIError, match="too large"):
+        asyncio.run(client._request_text("GET", api.CONSUMPTION_PATH))
+
+    assert response.content.bytes_read <= api.MAX_RESPONSE_BYTES + 64 * 1024
+
+
+def test_undecodable_bytes_do_not_break_parsing() -> None:
+    response = _Response(b"caf\xe9 private content", charset=None)
+    client = api.EnergiaXXIClient(_Session([response]), "user", "password")
+
+    html = asyncio.run(client._request_text("GET", api.CONSUMPTION_PATH))
+
+    assert html.endswith("private content")
+
+
+async def test_read_text_against_a_real_aiohttp_response(
+    socket_enabled: None, aiohttp_server
+) -> None:
+    """Local server only (127.0.0.1); checks the real ClientResponse API."""
+
+    async def page(request: web.Request) -> web.Response:
+        return web.Response(text="café", content_type="text/html", charset="utf-8")
+
+    async def huge_declared(request: web.Request) -> web.Response:
+        return web.Response(body=b"x" * (api.MAX_RESPONSE_BYTES + 1))
+
+    async def huge_chunked(request: web.Request) -> web.StreamResponse:
+        response = web.StreamResponse()
+        response.enable_chunked_encoding()
+        await response.prepare(request)
+        for _ in range(api.MAX_RESPONSE_BYTES // (1024 * 1024) + 2):
+            await response.write(b"x" * 1024 * 1024)
+        await response.write_eof()
+        return response
+
+    app = web.Application()
+    app.router.add_get("/page", page)
+    app.router.add_get("/huge-declared", huge_declared)
+    app.router.add_get("/huge-chunked", huge_chunked)
+    server = await aiohttp_server(app)
+
+    async with ClientSession() as session:
+        async with session.get(server.make_url("/page")) as response:
+            assert await api._read_text(response) == "café"
+        for path in ("/huge-declared", "/huge-chunked"):
+            async with session.get(server.make_url(path)) as response:
+                with pytest.raises(api.EnergiaXXIError, match="too large"):
+                    await api._read_text(response)
