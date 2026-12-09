@@ -44,6 +44,18 @@ Severity scale:
 | N8 | Config-flow validation sessions stay open until HA stops | Info | Not fixed |
 | N9 | Rows dated in the future are not rejected | Low | Not fixed |
 
+## Verification
+
+- 66 tests run against Home Assistant 2026.10.4, using
+  `pytest-homeassistant-custom-component` with the in-memory recorder.
+- Every fix has a test that failed before the fix and passes after it.
+- The config flow form is also checked through HA's HTTP flow API, i.e. what
+  the frontend receives.
+- The response-size cap is checked against a real aiohttp server on
+  localhost.
+- HA 2026.12.1 behavior (N1) was checked by reading its recorder source: no
+  test harness for 2026.12 was published at the time.
+
 ## Findings
 
 ### 1. Credential fields use plain `str` (Low)
@@ -240,6 +252,20 @@ Severity scale:
   - Keep `permissions: contents: read`.
   - Add Dependabot for `github-actions`.
   - Install test tooling from a pinned `requirements_test.txt`.
+- Pins chosen:
+  - `checkout` v4.4.0 and `setup-python` v5.6.0: the latest releases in the
+    majors already in use.
+  - `hassfest` tag 2026.11.0: its `hassfest/` directory is identical to
+    `master`.
+  - `hacs/action` at a `main` commit: its newest tag is 22.5.0 (2022), so
+    Dependabot can't track it and it needs manual bumps.
+- **Residual risk:** both validators run container images by mutable tag
+  (`ghcr.io/hacs/action:main`, and `ghcr.io/home-assistant/hassfest` with no
+  tag). Pinning the action SHA doesn't pin those images. Pinning them would
+  mean replacing the actions with `docker run image@sha256:…` steps, which I
+  couldn't test from here.
+- A test (`tests/test_repository.py`) fails if a workflow uses an unpinned
+  action, a token that isn't read-only, or a checkout that keeps the token.
 
 ### N1. Statistics metadata rejected by HA ≥ 2026.11 (High, availability)
 
@@ -261,6 +287,8 @@ Severity scale:
   broken or malicious page could trigger thousands of requests per update.
 - **Fix:** cap at 36 historical periods per update, which is far more than
   the portal shows. Extra periods are skipped and a debug message is logged.
+- Unverified assumption: when the cap applies, the first 36 options in portal
+  order are kept. That assumes the portal lists periods newest first.
 
 ### N3. Checkout keeps the job token (Low)
 
