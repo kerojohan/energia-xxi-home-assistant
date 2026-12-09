@@ -309,9 +309,13 @@ class EnergiaXXIClient:
         form_parser.feed(login_page)
         fields = dict(form_parser.fields)
         if "alias" in login_page and "password" in login_page:
-            # No "rememberMe": it asks the SSO for a persistent session. It is
-            # an optional checkbox, which browsers omit when unticked.
-            fields.update({"alias": self._username, "password": self._password})
+            fields.update(
+                {
+                    "alias": self._username,
+                    "password": self._password,
+                    "rememberMe": "si",
+                }
+            )
         else:
             fields.update(
                 {

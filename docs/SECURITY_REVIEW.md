@@ -26,7 +26,7 @@ Severity scale:
 | 1 | Credential fields use plain `str`, with no selector or autocomplete hints | Low | Fixed |
 | 2 | Street address used as entry title, device name, statistic name, and in log lines | Medium | Fixed for new entries |
 | 3 | No diagnostics redaction; aiohttp exception text (final URLs) chained into tracebacks | Low | Fixed |
-| 4 | `rememberMe: "si"` requests a persistent portal session | Low | Fixed |
+| 4 | `rememberMe: "si"` requests a persistent portal session | Low | Reverted, accepted |
 | 5 | Network errors and 5xx responses on the login POST become auth failures and start reauth | Medium | Fixed |
 | 6 | Refresh button forces a full re-login on every press, with no cooldown | Medium | Fixed |
 | 7 | Portal numbers (`nan`, `inf`, negative, huge) go straight into the cumulative sum | Medium | Fixed |
@@ -154,6 +154,9 @@ Severity scale:
   the submission, so the server must already accept logins without it. If the
   portal turns out to require it, the symptom is an immediate `invalid_auth`
   at setup, which is easy to spot.
+- **Reverted** at the owner's request: the login sends `rememberMe` again,
+  as it did originally. The removal was never verified against the live
+  portal, and the risk is accepted as Low. Cookies still live only in memory.
 
 ### 5. Transient errors reported as auth failures (Medium)
 

@@ -31,8 +31,9 @@ Only the latest release is supported with fixes.
   integration logs in to the customer portal at `https://www.energiaxxi.com`
   and reads private pages and endpoints, which can change without notice. It
   talks to no other host and sends no telemetry.
-- **Session.** The login does not request a persistent ("remember me")
-  session. Session cookies live only in memory. The integration logs in
+- **Session.** The login ticks the portal's "remember me" option, as a
+  browser login would, so the portal may keep the session alive longer.
+  Session cookies live only in memory and are never written to disk. The integration logs in
   again only when the portal reports that the session expired, or after a
   failed update, and the refresh button is limited to one press every
   5 minutes.

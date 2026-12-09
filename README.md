@@ -314,7 +314,7 @@ No publiques nunca tu usuario, contraseña, CUPS, número de contrato ni documen
 - **Número de contrato**: identifica la entrada y forma parte de los identificadores de las estadísticas (`energia_xxi:<contrato>_daily_energy` y `energia_xxi:<contrato>_bill_amount`).
 - **Consumo diario e importes de facturas**, como estadísticas de larga duración en la base de datos de Home Assistant.
 
-La integración solo se comunica con `https://www.energiaxxi.com`, usa endpoints privados no documentados del área de cliente, no solicita una sesión persistente ("recordarme") y no envía telemetría.
+La integración solo se comunica con `https://www.energiaxxi.com`, usa endpoints privados no documentados del área de cliente y no envía telemetría. Las cookies de sesión solo se guardan en memoria.
 
 ### Qué oculta el diagnóstico
 
