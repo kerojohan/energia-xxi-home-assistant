@@ -13,7 +13,7 @@ from homeassistant.helpers.selector import (
     TextSelectorType,
 )
 
-from .api import EnergiaXXIAuthError, EnergiaXXIClient, EnergiaXXIError
+from .api import Contract, EnergiaXXIAuthError, EnergiaXXIClient, EnergiaXXIError
 from .const import CONF_CONTRACT, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
@@ -37,7 +37,7 @@ class EnergiaXXIConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     def __init__(self) -> None:
         self._credentials: dict[str, str] = {}
-        self._contracts: dict[str, str] = {}
+        self._contracts: dict[str, Contract] = {}
         self._reauth_entry = None
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None):
@@ -63,15 +63,21 @@ class EnergiaXXIConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             await self.async_set_unique_id(contract)
             self._abort_if_unique_id_configured()
             return self.async_create_entry(
-                title=self._contracts[contract],
+                # Never the address: the title ends up in device and
+                # statistic names, entity IDs and log lines.
+                title=self._contracts[contract].label,
                 data={**self._credentials, CONF_CONTRACT: contract},
             )
 
+        # The address is shown only here, so accounts with several supplies
+        # can tell them apart. It is not stored.
+        options = {
+            number: f"{item.label} ({item.address})" if item.address else item.label
+            for number, item in self._contracts.items()
+        }
         return self.async_show_form(
             step_id="contract",
-            data_schema=vol.Schema(
-                {vol.Required(CONF_CONTRACT): vol.In(self._contracts)}
-            ),
+            data_schema=vol.Schema({vol.Required(CONF_CONTRACT): vol.In(options)}),
         )
 
     async def async_step_reauth(self, entry_data: dict[str, Any]):
@@ -99,7 +105,7 @@ class EnergiaXXIConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def _async_validate_credentials(
         self, credentials: dict[str, str]
-    ) -> tuple[dict[str, str], str | None]:
+    ) -> tuple[dict[str, Contract], str | None]:
         client = EnergiaXXIClient(
             async_create_clientsession(self.hass, cookies={}),
             credentials[CONF_USERNAME],
@@ -114,4 +120,4 @@ class EnergiaXXIConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         except Exception:
             _LOGGER.exception("Unexpected error connecting to Energía XXI")
             return {}, "unknown"
-        return {contract.number: contract.label for contract in contracts}, None
+        return {contract.number: contract for contract in contracts}, None

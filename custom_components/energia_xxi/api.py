@@ -37,11 +37,21 @@ class EnergiaXXIParseError(EnergiaXXIError):
     pass
 
 
+def masked_contract_label(number: str) -> str:
+    """Return a non-identifying label such as "Contrato ••••1234"."""
+    return f"Contrato ••••{number[-4:]}"
+
+
 @dataclass(frozen=True, slots=True)
 class Contract:
     number: str
     label: str
     attributes: dict[str, str]
+
+    @property
+    def address(self) -> str:
+        """Supply address as shown by the portal (personal data)."""
+        return self.attributes.get("data-address", "").strip()
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,12 +82,11 @@ class _ContractParser(HTMLParser):
         if tag != "option" or values.get("hasconsum") != "true":
             return
         number = values.get("value", "")
-        address = values.get("data-address", "").strip()
         if number.isdigit():
             self.contracts.append(
                 Contract(
                     number=number,
-                    label=address or f"Contrato {number[-4:]}",
+                    label=masked_contract_label(number),
                     attributes=values,
                 )
             )
