@@ -48,5 +48,10 @@
         "name": "Última factura"
       }
     }
+  },
+  "exceptions": {
+    "refresh_cooldown": {
+      "message": "Energía XXI se actualizó hace menos de 5 minutos. Vuelve a intentarlo en {minutes} min"
+    }
   }
 }

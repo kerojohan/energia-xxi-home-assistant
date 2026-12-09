@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
@@ -9,14 +10,19 @@ from homeassistant.components.recorder.statistics import async_add_external_stat
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfEnergy
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.exceptions import ConfigEntryAuthFailed, ServiceValidationError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
 
 from .api import EnergiaXXIAuthError, EnergiaXXIClient, EnergiaXXIData, EnergiaXXIError
 from .const import CONF_CONTRACT, DEFAULT_SCAN_INTERVAL, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 _TIME_ZONE = ZoneInfo("Europe/Madrid")
+
+# Each refresh can log in to the portal; repeated logins risk a CAPTCHA or an
+# account lockout.
+MANUAL_REFRESH_COOLDOWN = timedelta(minutes=5)
 
 
 class EnergiaXXICoordinator(DataUpdateCoordinator[EnergiaXXIData]):
@@ -34,9 +40,31 @@ class EnergiaXXICoordinator(DataUpdateCoordinator[EnergiaXXIData]):
         )
         self.entry = entry
         self.client = client
+        self._last_manual_refresh: datetime | None = None
 
-    async def async_force_reconnect(self) -> None:
-        self.client.reset_authentication()
+    async def async_manual_refresh(self) -> None:
+        """Refresh on user request, at most once per cooldown period.
+
+        The portal session is reused: the client logs in again by itself if
+        the portal reports it expired. A new login is forced only when the
+        previous update failed, since the session may then be broken.
+        """
+        now = dt_util.utcnow()
+        if self._last_manual_refresh is not None:
+            elapsed = now - self._last_manual_refresh
+            # A negative elapsed time means the clock went back: don't block.
+            if timedelta(0) <= elapsed < MANUAL_REFRESH_COOLDOWN:
+                remaining = MANUAL_REFRESH_COOLDOWN - elapsed
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="refresh_cooldown",
+                    translation_placeholders={
+                        "minutes": str(math.ceil(remaining.total_seconds() / 60))
+                    },
+                )
+        self._last_manual_refresh = now
+        if not self.last_update_success:
+            self.client.reset_authentication()
         await self.async_request_refresh()
 
     async def _async_update_data(self) -> EnergiaXXIData:

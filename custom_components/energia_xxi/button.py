@@ -39,4 +39,4 @@ class EnergiaXXIRefreshButton(CoordinatorEntity[EnergiaXXICoordinator], ButtonEn
         return True
 
     async def async_press(self) -> None:
-        await self.coordinator.async_force_reconnect()
+        await self.coordinator.async_manual_refresh()

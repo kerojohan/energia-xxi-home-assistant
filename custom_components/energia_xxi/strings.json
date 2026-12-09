@@ -48,5 +48,10 @@
         "name": "Latest bill"
       }
     }
+  },
+  "exceptions": {
+    "refresh_cooldown": {
+      "message": "Energía XXI was refreshed less than 5 minutes ago. Try again in {minutes} min"
+    }
   }
 }
