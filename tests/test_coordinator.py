@@ -7,13 +7,23 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from aiohttp import ClientResponseError
+from homeassistant.components.recorder.models import StatisticMeanType
+from homeassistant.components.recorder.statistics import get_metadata
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import UpdateFailed
 from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.components.recorder.common import (
+    async_wait_recording_done,
+)
 
 from custom_components.energia_xxi.api import EnergiaXXIClient, EnergiaXXIError
 from custom_components.energia_xxi.const import DOMAIN
 from custom_components.energia_xxi.coordinator import EnergiaXXICoordinator
+
+from .conftest import CONTRACT, sample_data
+
+ENERGY_ID = f"{DOMAIN}:{CONTRACT}_daily_energy"
+BILL_ID = f"{DOMAIN}:{CONTRACT}_bill_amount"
 
 
 def _coordinator(
@@ -79,3 +89,35 @@ async def test_portal_outage_during_login_does_not_start_reauth(
     assert coordinator.last_update_success is False
     assert isinstance(coordinator.last_exception, UpdateFailed)
     assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+
+
+async def test_statistics_metadata_is_explicit(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # HA 2026.10 warns and HA >= 2026.11 raises when mean_type or unit_class is
+    # missing from external statistics metadata.
+    client = MagicMock()
+    client.async_get_data = AsyncMock(return_value=sample_data())
+    coordinator = _coordinator(hass, config_entry, client)
+
+    await coordinator.async_refresh()
+    await async_wait_recording_done(hass)
+
+    assert coordinator.last_update_success is True
+    assert "doesn't specify mean_type" not in caplog.text
+    assert "doesn't specify unit_class" not in caplog.text
+    metadata = await hass.async_add_executor_job(
+        lambda: get_metadata(hass, statistic_ids={ENERGY_ID, BILL_ID})
+    )
+    energy = metadata[ENERGY_ID][1]
+    assert energy["mean_type"] is StatisticMeanType.NONE
+    assert energy["has_sum"] is True
+    assert energy["unit_class"] == "energy"
+    assert energy["unit_of_measurement"] == "kWh"
+    bill = metadata[BILL_ID][1]
+    assert bill["mean_type"] is StatisticMeanType.ARITHMETIC
+    assert bill["has_sum"] is False
+    assert bill["unit_class"] is None
+    assert bill["unit_of_measurement"] == "EUR"

@@ -5,7 +5,11 @@ import math
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
-from homeassistant.components.recorder.models import StatisticData, StatisticMetaData
+from homeassistant.components.recorder.models import (
+    StatisticData,
+    StatisticMeanType,
+    StatisticMetaData,
+)
 from homeassistant.components.recorder.statistics import async_add_external_statistics
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfEnergy
@@ -83,7 +87,7 @@ class EnergiaXXICoordinator(DataUpdateCoordinator[EnergiaXXIData]):
     def _import_statistics(self, data: EnergiaXXIData) -> None:
         energy_id = f"{DOMAIN}:{self.entry.unique_id}_daily_energy"
         energy_metadata = StatisticMetaData(
-            has_mean=False,
+            mean_type=StatisticMeanType.NONE,
             has_sum=True,
             name=f"{self.entry.title} daily energy",
             source=DOMAIN,
@@ -106,11 +110,13 @@ class EnergiaXXICoordinator(DataUpdateCoordinator[EnergiaXXIData]):
 
         cost_id = f"{DOMAIN}:{self.entry.unique_id}_bill_amount"
         cost_metadata = StatisticMetaData(
-            has_mean=True,
+            mean_type=StatisticMeanType.ARITHMETIC,
             has_sum=False,
             name=f"{self.entry.title} bill amount",
             source=DOMAIN,
             statistic_id=cost_id,
+            # EUR has no unit converter; this is what HA derived implicitly.
+            unit_class=None,
             unit_of_measurement="EUR",
         )
         cost_statistics = [
