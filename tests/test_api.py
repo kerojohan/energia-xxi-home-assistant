@@ -345,3 +345,55 @@ def test_login_form_served_again_is_auth_error() -> None:
 
     with pytest.raises(api.EnergiaXXIAuthError):
         asyncio.run(client.authenticate())
+
+
+def test_current_consumptions_skip_invalid_values() -> None:
+    client = api.EnergiaXXIClient(_Session([]), "user", "password")
+
+    consumptions = client._parse_current_consumptions(
+        'arrayConsumptionByDay = "'
+        "2026-07-20=1-nan;"
+        "2026-07-21=inf-1;"
+        "2026-07-22=1e308-1e308;"
+        "2026-07-23=4999-2;"
+        "2026-07-24=1-2"
+        '"'
+    )
+
+    assert consumptions == [api.Consumption(date=api.date(2026, 7, 25), energy_kwh=3.0)]
+
+
+def test_historical_consumptions_skip_invalid_values() -> None:
+    client = api.EnergiaXXIClient(_Session([]), "user", "password")
+
+    consumptions = client._parse_historical_consumptions(
+        'arrayDates = "2026-07-20=2026-07-21=2026-07-22=2026-07-23=2026-07-24"; '
+        'arryHighArea = "1=nan=1=-3=6000"; '
+        'arryRestArea = "1=1=inf=1=1"; '
+        'arryLowArea = "1=1=1=1=1";'
+    )
+
+    assert consumptions == [api.Consumption(date=api.date(2026, 7, 21), energy_kwh=3.0)]
+
+
+def test_bills_skip_invalid_amounts_and_keep_credit_notes() -> None:
+    def row(day: int, amount: str) -> str:
+        return (
+            f'<input id="emissionDate_{day}" value="{day:02d}/07/2026">'
+            f"<td data-importe>{amount}</td>"
+        )
+
+    parser = api._BillParser()
+    parser.feed(
+        row(1, "NaN")
+        + row(2, "inf")
+        + row(3, "1.000.000,00")
+        + row(4, "-12,50")
+        + row(5, "45,10")
+        + "<td data-importe>99,00</td>"  # no date of its own
+    )
+
+    assert parser.bills == [
+        api.Bill(date=api.date(2026, 7, 4), amount_eur=-12.5),
+        api.Bill(date=api.date(2026, 7, 5), amount_eur=45.1),
+    ]

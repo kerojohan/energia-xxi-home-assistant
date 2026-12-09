@@ -18,7 +18,13 @@ from homeassistant.exceptions import ConfigEntryAuthFailed, ServiceValidationErr
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from .api import EnergiaXXIAuthError, EnergiaXXIClient, EnergiaXXIData, EnergiaXXIError
+from .api import (
+    EnergiaXXIAuthError,
+    EnergiaXXIClient,
+    EnergiaXXIData,
+    EnergiaXXIError,
+    is_valid_daily_energy,
+)
 from .const import CONF_CONTRACT, DEFAULT_SCAN_INTERVAL, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
@@ -98,6 +104,11 @@ class EnergiaXXICoordinator(DataUpdateCoordinator[EnergiaXXIData]):
         energy_sum = 0.0
         energy_statistics = []
         for item in data.consumptions:
+            # The parser already validates; a bad value must never reach the
+            # cumulative sum, which would poison every later row.
+            if not is_valid_daily_energy(item.energy_kwh):
+                _LOGGER.debug("Not importing invalid consumption for %s", item.date)
+                continue
             energy_sum += item.energy_kwh
             energy_statistics.append(
                 StatisticData(

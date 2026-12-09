@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 import logging
+from datetime import UTC, date, datetime
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
+from zoneinfo import ZoneInfo
 
 import pytest
 from aiohttp import ClientResponseError
 from homeassistant.components.recorder.models import StatisticMeanType
-from homeassistant.components.recorder.statistics import get_metadata
+from homeassistant.components.recorder.statistics import (
+    get_metadata,
+    statistics_during_period,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import UpdateFailed
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -16,13 +22,19 @@ from pytest_homeassistant_custom_component.components.recorder.common import (
     async_wait_recording_done,
 )
 
-from custom_components.energia_xxi.api import EnergiaXXIClient, EnergiaXXIError
+from custom_components.energia_xxi.api import (
+    Consumption,
+    EnergiaXXIClient,
+    EnergiaXXIData,
+    EnergiaXXIError,
+)
 from custom_components.energia_xxi.const import DOMAIN
 from custom_components.energia_xxi.coordinator import EnergiaXXICoordinator
 
 from .conftest import CONTRACT, sample_data
 
 ENERGY_ID = f"{DOMAIN}:{CONTRACT}_daily_energy"
+_MADRID = ZoneInfo("Europe/Madrid")
 BILL_ID = f"{DOMAIN}:{CONTRACT}_bill_amount"
 
 
@@ -121,3 +133,54 @@ async def test_statistics_metadata_is_explicit(
     assert bill["has_sum"] is False
     assert bill["unit_class"] is None
     assert bill["unit_of_measurement"] == "EUR"
+
+
+def _data(*daily: tuple[int, float]) -> EnergiaXXIData:
+    """Consumption for days of July 2026, plus the sample bills."""
+    return EnergiaXXIData(
+        consumptions=[Consumption(date(2026, 7, day), kwh) for day, kwh in daily],
+        bills=sample_data().bills,
+    )
+
+
+async def _energy_rows(hass: HomeAssistant) -> list[tuple[str, float, float]]:
+    """Stored energy rows as (local date, state, sum)."""
+    await async_wait_recording_done(hass)
+    stats: dict[str, list[dict[str, Any]]] = await hass.async_add_executor_job(
+        statistics_during_period,
+        hass,
+        datetime(2026, 1, 1, tzinfo=UTC),
+        None,
+        {ENERGY_ID},
+        "hour",
+        None,
+        {"state", "sum"},
+    )
+    return [
+        (
+            datetime.fromtimestamp(row["start"], _MADRID).date().isoformat(),
+            row["state"],
+            row["sum"],
+        )
+        for row in stats.get(ENERGY_ID, [])
+    ]
+
+
+async def test_invalid_energy_values_do_not_poison_the_sum(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    client = MagicMock()
+    client.async_get_data = AsyncMock(
+        return_value=_data(
+            (20, 7.5), (21, float("nan")), (22, 8.25), (23, -1.0), (24, 1e9), (25, 2.0)
+        )
+    )
+    coordinator = _coordinator(hass, config_entry, client)
+
+    await coordinator.async_refresh()
+
+    assert await _energy_rows(hass) == [
+        ("2026-07-20", 7.5, 7.5),
+        ("2026-07-22", 8.25, 15.75),
+        ("2026-07-25", 2.0, 17.75),
+    ]

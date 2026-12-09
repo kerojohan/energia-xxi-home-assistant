@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import logging
+import math
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, timedelta
 from html.parser import HTMLParser
@@ -28,6 +30,33 @@ CONSUMPTION_DETAIL_PATH = (
 BILL_LIST_PATH = (
     "/sites/Satellite?c=Page&pagename=SiteEntry_IB_ES%2FBill_Search%2FSearch_List"
 )
+
+# Sanity bounds for values parsed from portal HTML. 5,000 kWh/day is about
+# 208 kW running all day, far above any supply Energía XXI serves.
+MAX_DAILY_ENERGY_KWH = 5000.0
+MAX_BILL_AMOUNT_EUR = 100_000.0
+
+
+def is_valid_daily_energy(value: float) -> bool:
+    """Daily consumption must be finite, non-negative and plausible."""
+    return math.isfinite(value) and 0 <= value <= MAX_DAILY_ENERGY_KWH
+
+
+def is_valid_bill_amount(value: float) -> bool:
+    """Bills may be negative (credit notes) but must be finite and plausible."""
+    return math.isfinite(value) and abs(value) <= MAX_BILL_AMOUNT_EUR
+
+
+def _daily_energy(raw_values: Iterable[str]) -> float | None:
+    """Sum the per-period values of one day, or None if any is invalid.
+
+    Raises ValueError for values that are not numbers at all.
+    """
+    values = [float(value) for value in raw_values]
+    if not all(math.isfinite(value) and value >= 0 for value in values):
+        return None
+    total = round(sum(values), 3)
+    return total if is_valid_daily_energy(total) else None
 
 
 class EnergiaXXIError(Exception):
@@ -139,17 +168,19 @@ class _BillParser(HTMLParser):
         if tag != "td" or not self.in_amount:
             return
         self.in_amount = False
-        if not self.current_date:
+        # Each date belongs to one amount cell, valid or not.
+        raw_date, self.current_date = self.current_date, None
+        if not raw_date:
             return
         try:
-            bill_date = date.fromisoformat(
-                "-".join(reversed(self.current_date.split("/")))
-            )
+            bill_date = date.fromisoformat("-".join(reversed(raw_date.split("/"))))
             amount = float(self.amount_text.strip().replace(".", "").replace(",", "."))
         except ValueError:
             return
+        if not is_valid_bill_amount(amount):
+            _LOGGER.debug("Skipping invalid bill amount dated %s", bill_date)
+            return
         self.bills.append(Bill(date=bill_date, amount_eur=amount))
-        self.current_date = None
 
 
 class EnergiaXXIClient:
@@ -371,16 +402,14 @@ class EnergiaXXIClient:
             if not raw_periods:
                 continue
             try:
-                consumptions.append(
-                    Consumption(
-                        date=date.fromisoformat(raw_date) + timedelta(days=1),
-                        energy_kwh=round(
-                            sum(float(value) for value in raw_periods.split("-")), 3
-                        ),
-                    )
-                )
+                consumption_date = date.fromisoformat(raw_date) + timedelta(days=1)
+                energy = _daily_energy(raw_periods.split("-"))
             except ValueError:
                 continue
+            if energy is None:
+                _LOGGER.debug("Skipping invalid consumption for %s", consumption_date)
+                continue
+            consumptions.append(Consumption(date=consumption_date, energy_kwh=energy))
         return consumptions
 
     def _parse_historical_consumptions(self, html: str) -> list[Consumption]:
@@ -398,15 +427,14 @@ class EnergiaXXIClient:
         consumptions = []
         for index, raw_date in enumerate(dates):
             try:
-                energy = sum(float(values[index]) for values in period_values)
-                consumptions.append(
-                    Consumption(
-                        date=date.fromisoformat(raw_date) + timedelta(days=1),
-                        energy_kwh=round(energy, 3),
-                    )
-                )
+                consumption_date = date.fromisoformat(raw_date) + timedelta(days=1)
+                energy = _daily_energy(values[index] for values in period_values)
             except (IndexError, ValueError):
                 continue
+            if energy is None:
+                _LOGGER.debug("Skipping invalid consumption for %s", consumption_date)
+                continue
+            consumptions.append(Consumption(date=consumption_date, energy_kwh=energy))
         return consumptions
 
     async def _get_bills(self, contract_number: str) -> list[Bill]:
