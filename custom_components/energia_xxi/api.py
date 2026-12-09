@@ -7,7 +7,12 @@ from datetime import date, timedelta
 from html.parser import HTMLParser
 from typing import Any
 
-from aiohttp import ClientError, ClientSession
+from aiohttp import (
+    ClientError,
+    ClientResponseError,
+    ClientSession,
+    TooManyRedirects,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -176,13 +181,24 @@ class EnergiaXXIClient:
             )
             # "from None": aiohttp error strings include the final URL after
             # redirects (which can carry SSO tickets), and HA logs exception
-            # chains. Keep only the exception type.
-            if method == "POST" and path == LOGIN_ACTION:
+            # chains. Keep only the exception type and HTTP status.
+            #
+            # Only a redirect loop on the login POST means the portal rejected
+            # the credentials. Timeouts, connection errors and 5xx responses
+            # are transient: they must not trigger reauth.
+            if (
+                isinstance(err, TooManyRedirects)
+                and method == "POST"
+                and path == LOGIN_ACTION
+            ):
                 raise EnergiaXXIAuthError(
-                    f"Energía XXI rejected the login ({type(err).__name__})"
+                    "Energía XXI rejected the login (redirect loop)"
                 ) from None
+            detail = type(err).__name__
+            if isinstance(err, ClientResponseError):
+                detail = f"{detail}, HTTP {err.status}"
             raise EnergiaXXIError(
-                f"Unable to communicate with Energía XXI ({type(err).__name__})"
+                f"Unable to communicate with Energía XXI ({detail})"
             ) from None
         is_login_request = path in (LOGIN_PATH, LOGIN_ACTION)
 

@@ -5,7 +5,14 @@ import sys
 import traceback
 from pathlib import Path
 
-from aiohttp import ClientResponseError, RequestInfo
+import pytest
+from aiohttp import (
+    ClientConnectionError,
+    ClientResponseError,
+    RequestInfo,
+    ServerTimeoutError,
+    TooManyRedirects,
+)
 from multidict import CIMultiDict, CIMultiDictProxy
 from yarl import URL
 
@@ -70,7 +77,8 @@ class _Response:
         return None
 
     def raise_for_status(self) -> None:
-        return None
+        if self.status >= 400:
+            raise _response_error(self.status, "https://www.energiaxxi.com/")
 
     async def text(self) -> str:
         return self._text
@@ -83,7 +91,10 @@ class _Session:
 
     def request(self, method: str, url: str, **kwargs):
         self.requests.append((method, url, kwargs))
-        return self.responses.pop(0)
+        response = self.responses.pop(0)
+        if isinstance(response, BaseException):
+            raise response
+        return response
 
 
 def test_expired_session_is_authenticated_and_retried() -> None:
@@ -178,9 +189,12 @@ def test_current_login_form_uses_alias_and_password_fields() -> None:
 
 
 def test_login_redirect_loop_raises_auth_error() -> None:
+    # The portal answers rejected logins with a redirect loop.
     class _FailingSession:
         def request(self, method: str, url: str, **kwargs):
-            raise api.ClientError()
+            raise TooManyRedirects(
+                _response_error(302, "https://www.energiaxxi.com/").request_info, ()
+            )
 
     client = api.EnergiaXXIClient(_FailingSession(), "user", "password")
 
@@ -277,3 +291,57 @@ def test_transport_errors_do_not_chain_aiohttp_details() -> None:
 
     assert "ST-SECRET" not in formatted
     assert "ClientResponseError" in message
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        _Response("Service Unavailable", status=503),
+        _Response("Internal Server Error", status=500),
+        TimeoutError(),
+        ServerTimeoutError(),
+        ClientConnectionError(),
+    ],
+    ids=["503", "500", "timeout", "server-timeout", "connection"],
+)
+def test_transient_login_failures_are_not_auth_errors(failure) -> None:
+    session = _Session([_Response("<form>alias password</form>"), failure])
+    client = api.EnergiaXXIClient(session, "user", "password")
+
+    with pytest.raises(api.EnergiaXXIError) as excinfo:
+        asyncio.run(client.authenticate())
+
+    assert not isinstance(excinfo.value, api.EnergiaXXIAuthError)
+    assert [request[0] for request in session.requests] == ["GET", "POST"]
+
+
+def test_server_error_message_includes_status_only() -> None:
+    session = _Session([_Response("<form>alias password</form>"), _Response("", 503)])
+    client = api.EnergiaXXIClient(session, "user", "password")
+
+    with pytest.raises(api.EnergiaXXIError, match="HTTP 503"):
+        asyncio.run(client.authenticate())
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_login_rejected_with_status_is_auth_error(status: int) -> None:
+    session = _Session(
+        [_Response("<form>alias password</form>"), _Response("", status)]
+    )
+    client = api.EnergiaXXIClient(session, "user", "password")
+
+    with pytest.raises(api.EnergiaXXIAuthError):
+        asyncio.run(client.authenticate())
+
+
+def test_login_form_served_again_is_auth_error() -> None:
+    session = _Session(
+        [
+            _Response("<form>alias password</form>"),
+            _Response('<form id="loginFormMain">alias password</form>'),
+        ]
+    )
+    client = api.EnergiaXXIClient(session, "user", "password")
+
+    with pytest.raises(api.EnergiaXXIAuthError):
+        asyncio.run(client.authenticate())
