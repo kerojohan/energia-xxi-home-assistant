@@ -45,8 +45,10 @@ class EnergiaXXICoordinator(DataUpdateCoordinator[EnergiaXXIData]):
         except EnergiaXXIAuthError as err:
             raise ConfigEntryAuthFailed from err
         except EnergiaXXIError as err:
-            _LOGGER.debug("Unable to update Energía XXI data", exc_info=err)
-            raise UpdateFailed(str(err)) from err
+            # No exc_info: the message is enough and the chain could carry
+            # portal details.
+            _LOGGER.debug("Unable to update Energía XXI data: %s", err)
+            raise UpdateFailed(str(err)) from None
         self._import_statistics(data)
         return data
 

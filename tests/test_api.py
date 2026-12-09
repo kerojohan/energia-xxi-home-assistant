@@ -2,7 +2,12 @@ import asyncio
 import importlib.util
 import logging
 import sys
+import traceback
 from pathlib import Path
+
+from aiohttp import ClientResponseError, RequestInfo
+from multidict import CIMultiDict, CIMultiDictProxy
+from yarl import URL
 
 MODULE_PATH = Path(__file__).parents[1] / "custom_components" / "energia_xxi" / "api.py"
 spec = importlib.util.spec_from_file_location("energia_xxi_api", MODULE_PATH)
@@ -242,3 +247,32 @@ def test_reset_authentication_forces_new_login() -> None:
 
     assert html == "private content"
     assert [request[0] for request in session.requests] == ["GET", "POST", "GET"]
+
+
+def _response_error(status: int, url: str) -> ClientResponseError:
+    request_info = RequestInfo(
+        URL(url), "GET", CIMultiDictProxy(CIMultiDict()), URL(url)
+    )
+    return ClientResponseError(request_info, (), status=status, message="Error")
+
+
+def test_transport_errors_do_not_chain_aiohttp_details() -> None:
+    # aiohttp puts the final URL (after SSO redirects) in the error string.
+    error = _response_error(500, "https://www.energiaxxi.com/oficina/?ticket=ST-SECRET")
+
+    class _FailingSession:
+        def request(self, method: str, url: str, **kwargs):
+            raise error
+
+    client = api.EnergiaXXIClient(_FailingSession(), "user", "password")
+
+    try:
+        asyncio.run(client._request_text("GET", api.CONSUMPTION_PATH))
+    except api.EnergiaXXIError as err:
+        formatted = "".join(traceback.format_exception(err))
+        message = str(err)
+    else:
+        raise AssertionError("Expected EnergiaXXIError")
+
+    assert "ST-SECRET" not in formatted
+    assert "ClientResponseError" in message

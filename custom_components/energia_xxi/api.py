@@ -174,9 +174,16 @@ class EnergiaXXIClient:
                 path.split("?", 1)[0],
                 type(err).__name__,
             )
+            # "from None": aiohttp error strings include the final URL after
+            # redirects (which can carry SSO tickets), and HA logs exception
+            # chains. Keep only the exception type.
             if method == "POST" and path == LOGIN_ACTION:
-                raise EnergiaXXIAuthError("Energía XXI rejected the login") from err
-            raise EnergiaXXIError("Unable to communicate with Energía XXI") from err
+                raise EnergiaXXIAuthError(
+                    f"Energía XXI rejected the login ({type(err).__name__})"
+                ) from None
+            raise EnergiaXXIError(
+                f"Unable to communicate with Energía XXI ({type(err).__name__})"
+            ) from None
         is_login_request = path in (LOGIN_PATH, LOGIN_ACTION)
 
         session_expired = (
