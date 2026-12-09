@@ -467,16 +467,15 @@ class EnergiaXXIClient:
         return consumptions
 
     def _parse_historical_consumptions(self, html: str) -> list[Consumption]:
-        patterns = {
-            name: re.search(rf"{name}\s*=\s*['\"]([^'\"]*)", html)
-            for name in ("arryHighArea", "arryRestArea", "arryLowArea", "arrayDates")
-        }
-        if any(match is None for match in patterns.values()):
-            return []
-        dates = patterns["arrayDates"].group(1).split("=")
+        arrays: dict[str, list[str]] = {}
+        for name in ("arryHighArea", "arryRestArea", "arryLowArea", "arrayDates"):
+            match = re.search(rf"{name}\s*=\s*['\"]([^'\"]*)", html)
+            if match is None:
+                return []
+            arrays[name] = match.group(1).split("=")
+        dates = arrays["arrayDates"]
         period_values = [
-            patterns[name].group(1).split("=")
-            for name in ("arryHighArea", "arryRestArea", "arryLowArea")
+            arrays[name] for name in ("arryHighArea", "arryRestArea", "arryLowArea")
         ]
         consumptions = []
         for index, raw_date in enumerate(dates):

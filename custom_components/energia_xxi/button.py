@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import cast
+
 from homeassistant.components.button import ButtonEntity
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
@@ -31,7 +33,8 @@ class EnergiaXXIRefreshButton(CoordinatorEntity[EnergiaXXICoordinator], ButtonEn
         super().__init__(entry.runtime_data)
         self._attr_unique_id = f"{entry.unique_id}_refresh_data"
         self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, entry.unique_id)},
+            # The config flow always sets the unique ID (contract number).
+            identifiers={(DOMAIN, cast(str, entry.unique_id))},
             manufacturer="Energía XXI",
             name=entry.title,
         )

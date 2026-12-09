@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import date
-from typing import Any
+from typing import Any, cast
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.const import CURRENCY_EURO, UnitOfEnergy
@@ -35,7 +35,8 @@ class EnergiaXXIEntity(CoordinatorEntity[EnergiaXXICoordinator], SensorEntity):
         super().__init__(entry.runtime_data)
         self._attr_unique_id = f"{entry.unique_id}_{suffix}"
         self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, entry.unique_id)},
+            # The config flow always sets the unique ID (contract number).
+            identifiers={(DOMAIN, cast(str, entry.unique_id))},
             manufacturer="Energía XXI",
             name=entry.title,
         )

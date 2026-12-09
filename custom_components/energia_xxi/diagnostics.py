@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
 from homeassistant.components.diagnostics import async_redact_data
@@ -75,5 +76,5 @@ async def async_get_config_entry_diagnostics(
     }
 
 
-def _iso(value: Any) -> str:
+def _iso(value: date) -> str:
     return value.isoformat()

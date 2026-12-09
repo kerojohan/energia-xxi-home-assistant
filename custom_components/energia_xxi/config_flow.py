@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from typing import Any
 
 import voluptuous as vol
-from homeassistant import config_entries
+from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.selector import (
@@ -32,15 +33,16 @@ CREDENTIALS_SCHEMA = vol.Schema(
 )
 
 
-class EnergiaXXIConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
+class EnergiaXXIConfigFlow(ConfigFlow, domain=DOMAIN):
     VERSION = 1
 
     def __init__(self) -> None:
         self._credentials: dict[str, str] = {}
         self._contracts: dict[str, Contract] = {}
-        self._reauth_entry = None
 
-    async def async_step_user(self, user_input: dict[str, Any] | None = None):
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
             contracts, error = await self._async_validate_credentials(user_input)
@@ -57,7 +59,9 @@ class EnergiaXXIConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
-    async def async_step_contract(self, user_input: dict[str, Any] | None = None):
+    async def async_step_contract(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         if user_input is not None:
             contract = user_input[CONF_CONTRACT]
             await self.async_set_unique_id(contract)
@@ -80,25 +84,27 @@ class EnergiaXXIConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             data_schema=vol.Schema({vol.Required(CONF_CONTRACT): vol.In(options)}),
         )
 
-    async def async_step_reauth(self, entry_data: dict[str, Any]):
-        self._reauth_entry = self.hass.config_entries.async_get_entry(
-            self.context["entry_id"]
-        )
+    async def async_step_reauth(
+        self, entry_data: Mapping[str, Any]
+    ) -> ConfigFlowResult:
         return await self.async_step_reauth_confirm()
 
-    async def async_step_reauth_confirm(self, user_input: dict[str, Any] | None = None):
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         errors: dict[str, str] = {}
+        reauth_entry = self._get_reauth_entry()
         if user_input is not None:
             contracts, error = await self._async_validate_credentials(user_input)
             if error:
                 errors["base"] = error
-            elif self._reauth_entry.data[CONF_CONTRACT] not in contracts:
+            elif reauth_entry.data[CONF_CONTRACT] not in contracts:
                 # Valid credentials, but for an account that can't see the
                 # configured contract.
                 errors["base"] = "wrong_account"
             else:
                 return self.async_update_reload_and_abort(
-                    self._reauth_entry,
+                    reauth_entry,
                     data_updates=user_input,
                 )
         return self.async_show_form(
