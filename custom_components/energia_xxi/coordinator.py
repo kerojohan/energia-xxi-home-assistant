@@ -4,7 +4,11 @@ import logging
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
-from homeassistant.components.recorder.models import StatisticData, StatisticMetaData
+from homeassistant.components.recorder.models import (
+    StatisticData,
+    StatisticMeanType,
+    StatisticMetaData,
+)
 from homeassistant.components.recorder.statistics import async_add_external_statistics
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfEnergy
@@ -55,6 +59,7 @@ class EnergiaXXICoordinator(DataUpdateCoordinator[EnergiaXXIData]):
         energy_metadata = StatisticMetaData(
             has_mean=False,
             has_sum=True,
+            mean_type=StatisticMeanType.NONE,
             name=f"{self.entry.title} daily energy",
             source=DOMAIN,
             statistic_id=energy_id,
@@ -78,9 +83,11 @@ class EnergiaXXICoordinator(DataUpdateCoordinator[EnergiaXXIData]):
         cost_metadata = StatisticMetaData(
             has_mean=True,
             has_sum=False,
+            mean_type=StatisticMeanType.ARITHMETIC,
             name=f"{self.entry.title} bill amount",
             source=DOMAIN,
             statistic_id=cost_id,
+            unit_class=None,
             unit_of_measurement="EUR",
         )
         cost_statistics = [
