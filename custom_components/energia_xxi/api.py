@@ -165,8 +165,6 @@ class EnergiaXXIClient:
                 path.split("?", 1)[0],
                 type(err).__name__,
             )
-            if method == "POST" and path == LOGIN_ACTION:
-                raise EnergiaXXIAuthError("Energía XXI rejected the login") from err
             raise EnergiaXXIError("Unable to communicate with Energía XXI") from err
         is_login_request = path in (LOGIN_PATH, LOGIN_ACTION)
 
@@ -180,9 +178,9 @@ class EnergiaXXIClient:
                 return await self._request_text(
                     method, path, retry_auth=False, **kwargs
                 )
-            raise EnergiaXXIAuthError("Unable to restore Energía XXI session")
+            raise EnergiaXXIError("Unable to restore Energía XXI session")
         if status in (401, 403):
-            raise EnergiaXXIAuthError("Invalid Energía XXI credentials")
+            raise EnergiaXXIError("Energía XXI rejected the request")
         return html
 
     def reset_authentication(self) -> None:
@@ -224,8 +222,13 @@ class EnergiaXXIClient:
             data=fields,
             headers={"Referer": f"{BASE_URL}{LOGIN_PATH}"},
         )
-        if "loginFormMain" in html or "IDToken1" in html:
+        if (
+            "El usuario o la contraseña son incorrectos" in html
+            or '"error":"E01"' in html
+        ):
             raise EnergiaXXIAuthError("Invalid Energía XXI credentials")
+        if "loginFormMain" in html or "IDToken1" in html:
+            raise EnergiaXXIError("Energía XXI did not complete the login")
         self._authenticated = True
 
     async def _get_private_page(self, path: str) -> str:

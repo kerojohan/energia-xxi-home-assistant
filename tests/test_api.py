@@ -99,7 +99,7 @@ def test_expired_session_is_authenticated_and_retried() -> None:
     assert [request[0] for request in session.requests] == ["GET", "GET", "POST", "GET"]
 
 
-def test_failed_session_restore_raises_auth_error() -> None:
+def test_failed_session_restore_is_temporary_error() -> None:
     session = _Session(
         [
             _Response('<form id="loginFormMain"><input name="IDToken1"></form>'),
@@ -112,6 +112,28 @@ def test_failed_session_restore_raises_auth_error() -> None:
 
     try:
         asyncio.run(client._get_private_page(api.CONSUMPTION_PATH))
+    except api.EnergiaXXIAuthError as err:
+        raise AssertionError("SSO failure must not trigger reauthentication") from err
+    except api.EnergiaXXIError:
+        pass
+    else:
+        raise AssertionError("Expected EnergiaXXIError")
+
+
+def test_explicit_invalid_credentials_raise_auth_error() -> None:
+    session = _Session(
+        [
+            _Response("login page"),
+            _Response(
+                '<p id="textoError">El usuario o la contraseña son incorrectos</p>'
+                '<form id="loginFormMain"></form>'
+            ),
+        ]
+    )
+    client = api.EnergiaXXIClient(session, "user", "wrong-password")
+
+    try:
+        asyncio.run(client.authenticate())
     except api.EnergiaXXIAuthError:
         pass
     else:
@@ -171,7 +193,7 @@ def test_current_login_form_uses_alias_and_password_fields() -> None:
     assert "IDToken1" not in session.requests[1][2]["data"]
 
 
-def test_login_redirect_loop_raises_auth_error() -> None:
+def test_login_request_failure_is_connection_error() -> None:
     class _FailingSession:
         def request(self, method: str, url: str, **kwargs):
             raise api.ClientError()
@@ -180,10 +202,14 @@ def test_login_redirect_loop_raises_auth_error() -> None:
 
     try:
         asyncio.run(client._request_text("POST", api.LOGIN_ACTION))
-    except api.EnergiaXXIAuthError:
+    except api.EnergiaXXIAuthError as err:
+        raise AssertionError(
+            "Login request failure must not trigger reauthentication"
+        ) from err
+    except api.EnergiaXXIError:
         pass
     else:
-        raise AssertionError("Expected EnergiaXXIAuthError")
+        raise AssertionError("Expected EnergiaXXIError")
 
 
 def test_unauthorized_response_is_authenticated_and_retried() -> None:
@@ -204,7 +230,7 @@ def test_unauthorized_response_is_authenticated_and_retried() -> None:
     assert [request[0] for request in session.requests] == ["GET", "GET", "POST", "GET"]
 
 
-def test_second_unauthorized_response_raises_auth_error() -> None:
+def test_second_unauthorized_response_is_temporary_error() -> None:
     session = _Session(
         [
             _Response("", status=403),
@@ -218,10 +244,12 @@ def test_second_unauthorized_response_raises_auth_error() -> None:
 
     try:
         asyncio.run(client._get_private_page(api.CONSUMPTION_PATH))
-    except api.EnergiaXXIAuthError:
+    except api.EnergiaXXIAuthError as err:
+        raise AssertionError("Repeated 401 must not trigger reauthentication") from err
+    except api.EnergiaXXIError:
         pass
     else:
-        raise AssertionError("Expected EnergiaXXIAuthError")
+        raise AssertionError("Expected EnergiaXXIError")
 
     assert len(session.requests) == 4
 
